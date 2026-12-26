@@ -6,7 +6,7 @@
 
 **A light, native desktop client for Discord, written in Rust, with a Liquid Glass theme.**
 
-[![Release](https://img.shields.io/github/v/release/carlxwj/velora?color=6d4aff&label=release)](https://github.com/carlxwj/velora/releases/latest)
+[![Release](https://img.shields.io/github/v/release/carlxwj/velora?label=version&color=6d4aff)](https://github.com/carlxwj/velora/releases/latest)
 [![Windows build](https://github.com/carlxwj/velora/actions/workflows/windows.yml/badge.svg)](https://github.com/carlxwj/velora/actions/workflows/windows.yml)
 [![Licence](https://img.shields.io/badge/licence-PolyForm%20Noncommercial-6d4aff)](LICENSE)
 
