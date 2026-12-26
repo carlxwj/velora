@@ -1,0 +1,40 @@
+<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; frame-src __ORIGIN__; connect-src https://discord.com/api/v10/oauth2/@me; script-src 'unsafe-inline'; style-src 'unsafe-inline'"><style>html,body{margin:0;height:100%;background:#121214;overflow:hidden}iframe{position:absolute;inset:0;border:0;width:100%;height:100%;color-scheme:dark}</style></head><body><iframe id="f" allow="autoplay; encrypted-media; fullscreen; clipboard-write; gamepad" allowfullscreen sandbox="allow-pointer-lock allow-scripts allow-same-origin allow-forms"></iframe><script>
+(() => {
+  const A = __CONFIG__, f = document.getElementById('f');
+  // The protocol's opcodes: 0 handshake, 1 frame, 2 close, 3 hello.
+  const post = (op, data) => f.contentWindow.postMessage([op, data], A.origin);
+  const tell = m => window.ipc.postMessage(JSON.stringify(m));
+  let ready = false;
+  // The page's own token, checked with Discord: who it is for, and for what.
+  const authenticate = async ({ args, nonce }) => {
+    const token = args && args.access_token;
+    try {
+      if (!token) throw 0;
+      const r = await fetch('https://discord.com/api/v10/oauth2/@me', { headers: { Authorization: 'Bearer ' + token }, credentials: 'omit' });
+      if (!r.ok) throw 0;
+      const d = await r.json();
+      if (!d.user || d.application.id !== A.app) throw 0;
+      tell({ cmd: '__SCOPES', args: d.scopes });
+      post(1, { cmd: 'AUTHENTICATE', evt: null, nonce, data: { access_token: token, user: d.user, scopes: d.scopes, expires: d.expires, application: d.application } });
+    } catch (_) {
+      post(1, { cmd: 'AUTHENTICATE', evt: 'ERROR', nonce, data: { code: 4009, message: 'Invalid token' } });
+    }
+  };
+  window.__send = m => { if (ready) post(1, m); };
+  window.addEventListener('message', e => {
+    if (e.source !== f.contentWindow || e.origin !== A.origin || !Array.isArray(e.data)) return;
+    const [op, d] = e.data;
+    if (op === 0 && d && d.client_id === A.app && d.frame_id === A.frame) {
+      ready = true;
+      post(1, { cmd: 'DISPATCH', evt: 'READY', nonce: null, data: { v: 1, config: { cdn_host: 'cdn.discordapp.com', api_endpoint: '//discord.com/api', environment: 'production' }, user: A.user } });
+    } else if (op === 1 && ready && d && typeof d.cmd === 'string' && !d.cmd.startsWith('__')) {
+      if (d.cmd === 'AUTHENTICATE') authenticate(d);
+      else tell({ cmd: d.cmd, args: d.args ?? null, evt: d.evt ?? null, nonce: d.nonce ?? null });
+    } else if (op === 2 && ready) {
+      tell({ cmd: '__CLOSE' });
+    }
+  });
+  f.addEventListener('load', () => post(3, Object.fromEntries(new URL(A.src).searchParams)));
+  f.src = A.src;
+})();
+</script></body></html>

@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Velora
+GenericName=Discord Client
+Comment=A lightweight, native Discord client
+Exec=velora
+Icon=velora
+Terminal=false
+Categories=Network;InstantMessaging;Chat;
+StartupWMClass=velora

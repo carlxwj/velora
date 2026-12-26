@@ -1,0 +1,41 @@
+# Changelog
+
+## 1.0.0
+
+The first release, based on RustCord 0.4.58. What is different from it:
+
+### New
+
+- **Liquid Glass**, a UI theme with see-through rounded panels, floating bars and a blurred backdrop,
+  beside Classic, macOS and Horizontal.
+- **A redesigned voice page:** participant tiles, stream tiles and controls that keep their shape in small windows.
+- **Server welcome pages**, and redesigned event and invite cards.
+- **A music player** at the bottom of the sidebar for Spotify, Deezer and Apple Music, with cover art.
+- **Activities in calls:** see what is running, start one, join a friend's.
+- **Your own profile is an editor:** board, activity and wishlist, with a live preview.
+- **Console games** show the game's own icon, and games with tiny icons show their cover.
+- **French, complete**, with the shop, quests, dates and prices written the French way.
+- **A visual identity of its own:** logo, violet accent, 124 interface icons and every built-in picture.
+
+### Changed
+
+- The preview of your own stream runs at up to 60 fps, instead of dropping frames that arrived early.
+- Joining a server you are only visiting opens its page on discord.com, in your browser.
+- Double-clicking the shortcut twice no longer opens two windows.
+- Menus, headers, lists and dialogs were re-spaced, and long names end in "…" instead of being cut.
+- New versions are only announced (if you ask for it), never installed on their own: Velora's releases
+  aren't signed with an update key yet.
+
+### Fixed
+
+- The window going black or freezing after leaving full screen or changing the theme while sharing.
+- Blurry icons, activity pictures and small call tiles.
+- Changing your status from the account menu.
+- Deleting a server with two-factor authentication on.
+- Dialogs that opened and closed on a quick click, and Enter doing nothing after picking a file.
+
+### Removed
+
+- The FakeNitro, FakeMessage, MessageLogger and ShowHiddenChannels plugins.
+- Discord's logo, icons, artwork and fonts, which RustCord included or downloaded.
+- RustCord's website, server, badge registry, package-manager files and donation links.
