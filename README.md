@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="apps/velora/assets/velora.svg" width="112" alt="Velora logo">
+<img src="docs/images/logo.png" width="112" alt="Velora logo">
 
 # Velora
 
