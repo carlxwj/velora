@@ -16,8 +16,9 @@ rem the programs: file names in panic messages start at "~" or "velora".
 rem (Set as Windows' flags, next to .cargo\config.toml's: with those set, Cargo
 rem would ignore the same flags given as build.rustflags.)
 set "REMAP=--config "target.'cfg(windows)'.rustflags=['--remap-path-prefix=%USERPROFILE%=~','--remap-path-prefix=%CD%=velora']""
-rem (The same for C code built along the way, such as Opus: MSVC's file-name trim.)
-set "CFLAGS=/d1trimfile:%USERPROFILE%\"
+rem (The same for C and C++ code built along the way, such as Opus and BoringSSL: MSVC's file-name trim.)
+set "CFLAGS=/d1trimfile:%CD%\ /d1trimfile:%USERPROFILE%\"
+set "CXXFLAGS=%CFLAGS%"
 
 rem A badge registry's address, if there is one, is built in from the environment
 rem variable VELORA_REGISTRY_URL or, without it, from the first line of
@@ -33,6 +34,7 @@ for /f "tokens=2" %%h in ('rustc -vV ^| findstr /b "host:"') do if "%%h"=="aarch
     rem Some ARM64 dependencies invoke clang directly. Only cl understands /d1trimfile.
     set "CL=%CL% %CFLAGS%"
     set "CFLAGS="
+    set "CXXFLAGS="
     call packaging\windows-arm64.cmd || exit /b 1
     goto llvm
 )
