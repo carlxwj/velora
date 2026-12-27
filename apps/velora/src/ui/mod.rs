@@ -1079,6 +1079,13 @@ pub fn animating() -> bool {
         && !crate::hibernate::active()
 }
 
+/// Whether GIFs play: as [`animating`], but High Performance Mode leaves them on
+/// (at fewer pictures a second, see `video::tick_ms`).
+pub fn gifs_animating() -> bool {
+    let relaxed = std::sync::atomic::Ordering::Relaxed;
+    ANIMATE.load(relaxed) && !GIFS_STILL.load(relaxed) && !crate::hibernate::active()
+}
+
 /// Whether a sticker that should move now does. With "Animate on
 /// interaction" (which High Performance Mode turns on) one moves because you
 /// point at it, so Reduced Motion doesn't stop it.
@@ -1089,12 +1096,19 @@ pub fn sticker_plays() -> bool {
 
 /// Settings → Accessibility → Reduced motion: nothing animates.
 pub static REDUCED_MOTION: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// The same, without High Performance Mode (which turns [`REDUCED_MOTION`] on too).
+pub static GIFS_STILL: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 /// Settings → Process Viewer → High Performance Mode: extras that cost
 /// memory, processor or downloads are off (see `LocalPrefs::high_performance`).
 pub static HIGH_PERFORMANCE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 pub fn high_performance() -> bool {
     HIGH_PERFORMANCE.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// Keep less in memory: High Performance Mode, or a PC with little of it.
+pub fn lean() -> bool {
+    high_performance() || crate::diagnostics::small_pc()
 }
 
 /// Whether a mouse button went down on `resp` this frame: the moment
@@ -1191,7 +1205,7 @@ pub fn chat_anim(ui: &Ui, rect: Rect, url: &str) -> String {
 pub fn chat_gif_plays(ui: &Ui, rect: Rect) -> bool {
     // (The pointer's place, not a response's hover: the star and the ALT tag
     // on a GIF take that from it.)
-    gif_plays(animating(), GIF_AUTO_PLAY.load(std::sync::atomic::Ordering::Relaxed), ui.rect_contains_pointer(rect))
+    gif_plays(gifs_animating(), GIF_AUTO_PLAY.load(std::sync::atomic::Ordering::Relaxed), ui.rect_contains_pointer(rect))
 }
 
 fn gif_plays(animating: bool, auto_play: bool, pointed_at: bool) -> bool {
@@ -1449,7 +1463,7 @@ pub fn guild_icon_uri(guild: &discord::model::Guild, size: u32) -> Option<String
 /// A user's avatar to draw: an animated one plays while `playing` (Discord
 /// plays them on hover, and always in profiles), still otherwise.
 pub fn avatar_uri(user: &discord::model::User, size: u32, playing: bool) -> String {
-    if playing && user.avatar.as_deref().is_some_and(|h| h.starts_with("a_")) {
+    if playing && user.avatar_moves() {
         anim(&user.avatar_animated(size))
     } else {
         user.avatar_or_default(size)
@@ -2255,12 +2269,18 @@ pub fn paint_cover(ui: &Ui, rect: Rect, uri: &str, rounding: egui::Rounding) {
 /// [`paint_cover`] keeping the part of the picture at `keep` when it's cut
 /// (CSS `object-position`: 0 its left or top, 1 its right or bottom).
 pub fn paint_cover_at(ui: &Ui, rect: Rect, uri: &str, rounding: egui::Rounding, keep: egui::Vec2) {
+    paint_cover_zoomed(ui, rect, uri, rounding, keep, 1.0);
+}
+
+/// [`paint_cover_at`], magnified `zoom` times about its centre, within `rect`.
+pub fn paint_cover_zoomed(ui: &Ui, rect: Rect, uri: &str, rounding: egui::Rounding, keep: egui::Vec2, zoom: f32) {
     let img = egui::Image::new(uri);
     if let Ok(egui::load::TexturePoll::Ready { texture }) = img.load_for_size(ui.ctx(), rect.size()) {
         let (tw, th) = (texture.size.x.max(1.0), texture.size.y.max(1.0));
         let scale = (rect.width() / tw).max(rect.height() / th);
         let (vw, vh) = ((rect.width() / scale / tw).min(1.0), (rect.height() / scale / th).min(1.0));
         let uv = Rect::from_min_size(pos2((1.0 - vw) * keep.x, (1.0 - vh) * keep.y), vec2(vw, vh));
+        let uv = Rect::from_center_size(uv.center(), uv.size() / zoom);
         img.uv(uv).rounding(rounding).paint_at(ui, rect);
     }
 }
@@ -2700,16 +2720,27 @@ pub fn theme_surface_color(ctx: &egui::Context, at: egui::Pos2, surface: Surface
 }
 
 impl Velora {
-    /// `user` as they appear in `guild`: Discord lets a member set a display
-    /// name style per server, which replaces their own one there.
+    /// [`channel_icon`], or the ticked book of a server's rules channel.
+    pub(crate) fn icon_of(&self, c: &discord::model::Channel) -> &'static str {
+        let rules = c.guild_id.and_then(|g| self.store.guilds.get(&g)).and_then(|g| g.guild.rules_channel_id);
+        if rules == Some(c.id) { crate::style::icon::RULES } else { channel_icon(c.kind) }
+    }
+
+    /// `user` as they appear in `guild`: Discord lets a member set a picture,
+    /// its decoration, a nameplate and a display name style per server, which replace
+    /// their own ones there.
     pub(crate) fn user_in<'a>(&self, user: &'a discord::model::User, guild: Option<discord::model::Id>) -> std::borrow::Cow<'a, discord::model::User> {
-        match self.store.member_style(guild, user.id) {
-            Some(style) => {
+        let member = guild.and_then(|g| Some((g, self.store.members.get(&(g, user.id))?)));
+        match member {
+            Some((g, m)) if m.styles.is_some() || m.avatar.is_some() || m.decoration.is_some() || m.collectibles.is_some() => {
                 let mut user = user.clone();
-                user.display_name_styles = Some(style.clone());
+                user.wear(g, m.avatar.as_ref(), m.decoration.as_ref(), m.collectibles.as_ref());
+                if m.styles.is_some() {
+                    user.display_name_styles.clone_from(&m.styles);
+                }
                 std::borrow::Cow::Owned(user)
             }
-            None => std::borrow::Cow::Borrowed(user),
+            _ => std::borrow::Cow::Borrowed(user),
         }
     }
 }
@@ -3302,6 +3333,16 @@ pub fn paint_icon(painter: &egui::Painter, rect: Rect, glyph: &str, color: Color
     painter.text(rect.center(), egui::Align2::CENTER_CENTER, glyph, crate::style::icon_font(rect.height()), color);
 }
 
+/// [`paint_icon`] for a channel's icon.
+pub fn paint_channel_icon(ui: &Ui, rect: Rect, glyph: &str, color: Color32) {
+    const BOOK: &str = "M15 2a3 3 0 0 1 3 3v12H5.5a1.5 1.5 0 0 0 0 3h14a.5.5 0 0 0 .5-.5V5h1a1 1 0 0 1 1 1v15a1 1 0 0 1-1 1H5a3 3 0 0 1-3-3V5a3 3 0 0 1 3-3h10Zm-.3 5.7a1 1 0 0 0-1.4-1.4L9 10.58l-2.3-2.3a1 1 0 0 0-1.4 1.42l3 3a1 1 0 0 0 1.4 0l5-5Z";
+    if glyph == crate::style::icon::RULES {
+        egui::Image::new(settings_icons::shape("channel-rules", "0 0 24 24", &[(true, BOOK)], color)).paint_at(ui, rect);
+    } else {
+        paint_icon(ui.painter(), rect, glyph, color);
+    }
+}
+
 /// `top` painted over an opaque `base`: the colour a row's see-through
 /// hover or selection highlight makes, for a status dot's ring and cut-outs.
 /// (Painted in the highlight itself, the offline dot's hole showed the grey
@@ -3314,39 +3355,42 @@ pub fn over(base: Color32, top: Color32) -> Color32 {
 
 /// Discord's status dot: filled (online), crescent (idle), bar (dnd), hollow
 /// (offline), or a little phone ("mobile": online only on their phone).
-/// `ring` is opaque: it is also the colour of the cut-outs.
+/// `ring` goes around it. The holes are real ones: `ring` may be see-through
+/// (Liquid Glass), and painted in it the idle moon was a plain yellow disc.
 pub fn paint_status_dot(ui: &Ui, center: egui::Pos2, r: f32, status: &str, ring: Color32) {
     let p = ui.painter();
     let c = status_color(status);
+    // Discord's status masks, in a 24 px box as wide as the dot.
+    let shape = |key: &str, view: &str, path: &str, rect: Rect| {
+        egui::Image::new(settings_icons::shape(key, view, &[(true, path)], c)).paint_at(ui, rect);
+    };
     if status == "mobile" {
         // Taller than the dot, bottom-aligned with where the dot would be.
         let w = r * 1.6;
         let h = r * 2.8;
         let body = Rect::from_min_max(pos2(center.x - w / 2.0, center.y + r - h), pos2(center.x + w / 2.0, center.y + r));
         p.rect_filled(body.expand(2.5), w * 0.4, ring);
-        p.rect_filled(body, w * 0.25, c);
-        // screen cutout, scaled off the body so it stays proportional (yummers)
-        let screen = Rect::from_min_size(pos2(body.left() + w * 0.125, body.top() + h * 0.1667), vec2(w * 0.75, h * 0.5));
-        p.rect_filled(screen, 0.0, ring);
-        // home button dot
-        p.circle_filled(pos2(body.center().x, body.top() + h * 0.8333), w * 0.125, ring);
+        shape("status-mobile", "0 0 28 28", STATUS_PHONE, Rect::from_center_size(body.center(), vec2(h, h)));
         return;
     }
     p.circle_filled(center, r + 2.5, ring);
-    p.circle_filled(center, r, c);
+    let dot = Rect::from_center_size(center, vec2(r * 2.0, r * 2.0));
     match status {
-        "idle" => {
-            p.circle_filled(center - vec2(r * 0.45, r * 0.45), r * 0.62, ring);
+        "online" => {
+            p.circle_filled(center, r, c);
         }
-        "dnd" => {
-            p.rect_filled(Rect::from_center_size(center, vec2(r * 1.2, r * 0.45)), r * 0.2, ring);
-        }
-        "online" => {}
-        _ => {
-            p.circle_filled(center, r * 0.45, ring);
-        }
+        "idle" => shape("status-idle", "0 0 24 24", STATUS_MOON, dot),
+        "dnd" => shape("status-dnd", "0 0 24 24", STATUS_BAR, dot),
+        _ => shape("status-offline", "0 0 24 24", STATUS_RING, dot),
     }
 }
+
+/// A disc less one 3/4 as wide, a quarter in from the top left.
+const STATUS_MOON: &str = "M12.728 .022A12 12 0 1 1 .022 12.728A9 9 0 0 0 12.728 .022Z";
+const STATUS_BAR: &str = "M12 0a12 12 0 1 0 0 24a12 12 0 1 0 0-24ZM6 9h12a3 3 0 0 1 0 6H6a3 3 0 0 1 0-6Z";
+const STATUS_RING: &str = "M12 0a12 12 0 1 0 0 24a12 12 0 1 0 0-24ZM12 6a6 6 0 1 0 0 12a6 6 0 1 0 0-12Z";
+/// The phone (16 wide in its 28 px box), its screen and its button.
+const STATUS_PHONE: &str = "M10 0h8a4 4 0 0 1 4 4v20a4 4 0 0 1-4 4h-8a4 4 0 0 1-4-4V4a4 4 0 0 1 4-4ZM8 4.67v14h12v-14ZM14 21.33a2 2 0 1 0 0 4a2 2 0 1 0 0-4Z";
 
 fn active_platforms(client: &discord::model::ClientStatus) -> Vec<(u8, &'static str, &str)> {
     let mut out = Vec::new();

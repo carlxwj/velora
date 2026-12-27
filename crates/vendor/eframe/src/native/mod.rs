@@ -19,7 +19,7 @@ mod glow_integration;
 pub use frozen::{DROP_FRAMES, RENEW_WINDOW, STUCK};
 
 #[cfg(feature = "glow")]
-pub use glow_integration::DISPLAY_HZ;
+pub use glow_integration::{DISPLAY_HZ, MAX_HZ};
 
 #[cfg(feature = "wgpu")]
 mod wgpu_integration;

@@ -101,7 +101,14 @@ impl Velora {
                         ui.add_space(20.0);
                         let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 18.0), Sense::hover());
                         let p = ui.painter_at(r.with_max_x(r.right() - 8.0));
-                        p.text(pos2(r.left() + 16.0, r.center().y), Align2::LEFT_CENTER, format!("{} — {}", role_name(id), count), crate::style::medium(14.0), t.channel_default);
+                        // The role's own icon first (16 px, 4 px before the name).
+                        let mut x = r.left() + 16.0;
+                        let icon = roles.iter().find(|r| r.id.to_string() == *id).and_then(|r| r.icon_url().or_else(|| r.unicode_emoji.as_deref().map(crate::emoji::twemoji_url)));
+                        if let Some(icon) = icon {
+                            egui::Image::new(icon).paint_at(ui, Rect::from_center_size(pos2(x + 8.0, r.center().y), vec2(16.0, 16.0)));
+                            x += 20.0;
+                        }
+                        p.text(pos2(x, r.center().y), Align2::LEFT_CENTER, format!("{} — {}", role_name(id), count), crate::style::medium(14.0), t.channel_default);
                         ui.add_space(5.0);
                     }
                     Some(ListItem::Member { user, nick, roles: member_roles, presence, boosting_since, .. }) => {
@@ -591,8 +598,9 @@ impl Velora {
                     // Discord: the avatar sits 2 px below the text's top.
                     let (r, _) = ui.allocate_exact_size(vec2(40.0, 42.0), Sense::hover());
                     let av = Rect::from_min_size(r.min + vec2(0.0, 2.0), vec2(40.0, 40.0));
-                    paint_avatar(ui, av, Some(super::avatar_uri(&m.author, 80, false)), m.display_name());
-                    if let Some(deco) = super::decoration_uri(&m.author, false) {
+                    let author = self.author_in(m);
+                    paint_avatar(ui, av, Some(super::avatar_uri(&author, 80, false)), m.display_name());
+                    if let Some(deco) = super::decoration_uri(&author, false) {
                         egui::Image::new(deco).paint_at(ui, av.expand(av.width() * 0.1));
                     }
                     ui.add_space(16.0);
@@ -808,7 +816,7 @@ impl Velora {
         let t = &self.theme;
         ui.horizontal_top(|ui| {
             let (r, _) = ui.allocate_exact_size(vec2(32.0, 32.0), Sense::hover());
-            paint_avatar(ui, r, Some(m.author.avatar_or_default(64)), m.display_name());
+            paint_avatar(ui, r, Some(self.author_in(m).avatar_or_default(64)), m.display_name());
             ui.add_space(8.0);
             ui.vertical(|ui| {
                 ui.horizontal(|ui| {

@@ -1271,6 +1271,8 @@ pub fn apply_prefs(prefs: &LocalPrefs) {
     let reduced = if prefs.reduced_motion_sync { !crate::tray::system_animations() } else { prefs.reduced_motion };
     crate::ui::HIGH_PERFORMANCE.store(prefs.high_performance, Relaxed);
     crate::ui::REDUCED_MOTION.store(reduced || prefs.high_performance, Relaxed);
+    crate::ui::GIFS_STILL.store(reduced, Relaxed);
+    eframe::MAX_HZ.store(if prefs.high_performance { 60 } else { 0 }, Relaxed);
     crate::ui::motion::ENABLED.store(prefs.open_animations && !prefs.high_performance, Relaxed);
     crate::ui::CHAT_TEXT.store(prefs.chat_font_size.clamp(12.0, 24.0).to_bits(), Relaxed);
     crate::ui::GROUP_SPACING.store(prefs.group_spacing.clamp(0.0, 24.0).to_bits(), Relaxed);

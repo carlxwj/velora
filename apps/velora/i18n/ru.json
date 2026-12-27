@@ -3946,7 +3946,7 @@
   "Turn On Camera (once you're connected)": "Включить камеру (после подключения)",
   "Turns off Community features like Server Insights and Server Discovery. Your channels and settings stay.": "Отключает функции сообщества, такие как статистика сервера и «Путешествие по серверам». Каналы и настройки сохраняются.",
   "Turns off announcement, tip and recommendation emails.": "Отключает письма с объявлениями, советами и рекомендациями.",
-  "Turns off extras so Velora asks less of your PC: nothing animates, animated emoji stay still, stickers move only when you point at them, and Spotify links show a plain card until you press play. Your Discord settings stay as they are.": "Отключает украшения, чтобы Velora меньше нагружал ваш ПК: ничего не анимируется, анимированные эмодзи не двигаются, стикеры двигаются только при наведении, а ссылки Spotify показывают простую карточку, пока вы не нажмёте «Воспроизвести». Ваши настройки Discord остаются без изменений.",
+  "Turns off extras so Velora asks less of your PC: nothing animates but GIFs, animated emoji stay still, stickers move only when you point at them, and Spotify links show a plain card until you press play. Your Discord settings stay as they are.": "Отключает украшения, чтобы Velora меньше нагружал ваш ПК: ничего не анимируется, анимированные эмодзи не двигаются, стикеры двигаются только при наведении, а ссылки Spotify показывают простую карточку, пока вы не нажмёте «Воспроизвести». Ваши настройки Discord остаются без изменений.",
   "Type": "Тип",
   "Type a name for your thread": "Введите название ветки",
   "Type the first message in your thread": "Введите первое сообщение в ветке",

@@ -19,7 +19,9 @@ use std::time::{Duration, Instant};
 const MAX_CONCURRENT: usize = 12;
 const RETRY_AFTER: Duration = Duration::from_secs(30);
 /// Downloaded (still compressed) image files kept in memory.
-const BYTES_BUDGET: usize = 48 * 1024 * 1024;
+fn bytes_budget() -> usize {
+    if crate::ui::lean() { 16 << 20 } else { 48 << 20 }
+}
 /// With a disk cache, a downloaded file is only needed until it's decoded
 /// (the texture then holds the picture); one not asked for in this long is
 /// dropped from memory and re-read from disk if it's ever needed again.
@@ -34,6 +36,8 @@ const SMALL_FILE: usize = 256 * 1024;
 const OFF_SCREEN_AFTER: Duration = Duration::from_millis(300);
 /// Textures not drawn for this long are freed.
 const TEXTURE_TTL: Duration = Duration::from_secs(45);
+/// The same, see `ui::lean`.
+const LEAN_TEXTURE_TTL: Duration = Duration::from_secs(12);
 const EMOJI_TTL: Duration = Duration::from_secs(600);
 
 /// Windows-rendered or Discord custom emoji.
@@ -461,7 +465,8 @@ impl LruTextures {
         crate::video::release_idle();
         // Emoji are small and come back all the time (pickers, reactions):
         // kept much longer so pickers open at once.
-        self.evict(ctx, |uri, tex| tex.used.elapsed() >= if is_emoji(uri) { EMOJI_TTL } else { TEXTURE_TTL }, true);
+        let ttl = if crate::ui::lean() { LEAN_TEXTURE_TTL } else { TEXTURE_TTL };
+        self.evict(ctx, |uri, tex| tex.used.elapsed() >= if is_emoji(uri) { EMOJI_TTL } else { ttl }, true);
     }
 
     /// Free the textures `drop` picks, and (`clips`) the decoded animations
@@ -1079,7 +1084,7 @@ impl BytesLoader for NetImages {
                 // decoder could take it, and was downloaded again, endlessly.
                 let size = |e: &Entry| if let Entry::Ready(b, _, _) = e { b.len() } else { 0 };
                 let mut total: usize = c.values().map(size).sum();
-                if total > BYTES_BUDGET {
+                if total > bytes_budget() {
                     let mut by_age: Vec<(Instant, String, usize)> = c
                         .iter()
                         .filter(|(k, _)| **k != url)
@@ -1087,7 +1092,7 @@ impl BytesLoader for NetImages {
                         .collect();
                     by_age.sort_by_key(|(t, _, _)| *t);
                     for (_, k, n) in by_age {
-                        if total <= BYTES_BUDGET * 3 / 4 {
+                        if total <= bytes_budget() * 3 / 4 {
                             break;
                         }
                         c.remove(&k);

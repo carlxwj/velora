@@ -333,7 +333,7 @@ fn piece_art(ui: &mut Ui, t: &Theme, r: Rect, item: &ShopItem, me: Option<&disco
                 Some(me) => plate(ui, row, item, me, true),
                 None => {
                     if let Some(url) = item.preview() {
-                        paint_cover_at(ui, row, &url, Rounding::same(4.0), vec2(1.0, 0.5));
+                        paint_cover_at(ui, row, &super::super::fitted(ui, &url, row.size()), Rounding::same(4.0), vec2(1.0, 0.5));
                     }
                 }
             }
@@ -345,7 +345,7 @@ fn piece_art(ui: &mut Ui, t: &Theme, r: Rect, item: &ShopItem, me: Option<&disco
             let shapes = shapes(ui.ctx(), profile);
             ui.painter().extend(shapes.back);
             ui.painter().rect_filled(profile, 4.0, if t.light { Color32::from_gray(240) } else { Color32::from_rgb(24, 24, 27) });
-            egui::Image::new(FRAME_PROFILE).rounding(4.0).paint_at(ui, profile);
+            egui::Image::new(super::super::fitted(ui, FRAME_PROFILE, profile.size())).rounding(4.0).paint_at(ui, profile);
             ui.painter().extend(shapes.front);
         }
         _ => {

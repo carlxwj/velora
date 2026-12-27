@@ -88,6 +88,27 @@ struct GlowWinitRunning<'app> {
 /// stand in for one on a faster screen.
 pub static DISPLAY_HZ: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 
+/// Velora: at most this many frames a second (0: as many as the display
+/// shows). Set by the app's High Performance Mode.
+pub static MAX_HZ: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+/// Velora: the shortest time between two frames.
+fn paced_interval(display: std::time::Duration, max_hz: u32) -> std::time::Duration {
+    match max_hz {
+        0 => display,
+        hz => display.max(std::time::Duration::from_secs_f64(1.0 / hz as f64)),
+    }
+}
+
+#[test]
+fn frames_are_only_capped_when_asked() {
+    let hz = |i: std::time::Duration| (1.0 / i.as_secs_f64()).round() as u32;
+    let display = |hz: f64| std::time::Duration::from_secs_f64(1.0 / hz);
+    assert_eq!(hz(paced_interval(display(240.0), 0)), 240);
+    assert_eq!(hz(paced_interval(display(240.0), 60)), 60);
+    assert_eq!(hz(paced_interval(display(30.0), 60)), 30);
+}
+
 /// Velora: frames are paced to the display. The pointer's every move (500 or
 /// 1000 a second) would otherwise run the UI, where the display only shows a
 /// new frame every few ms. And a drawn frame made as soon as the last one was
@@ -635,7 +656,10 @@ impl<'app> GlowWinitRunning<'app> {
             }
         }
         let started = Instant::now();
-        let interval = self.frame_interval(viewport_id);
+        let interval = paced_interval(
+            self.frame_interval(viewport_id),
+            MAX_HZ.load(std::sync::atomic::Ordering::Relaxed),
+        );
 
         #[cfg(feature = "puffin")]
         puffin::GlobalProfiler::lock().new_frame();

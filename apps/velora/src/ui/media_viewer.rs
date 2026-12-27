@@ -151,7 +151,7 @@ impl Velora {
         let uri = v
             .video
             .as_deref()
-            .and_then(|clip| crate::video::current_frame(ctx, clip, super::animating()))
+            .and_then(|clip| crate::video::current_frame(ctx, clip, super::gifs_animating()))
             .unwrap_or_else(|| super::anim(&v.image));
         let natural = match egui::Image::new(uri.clone()).load_for_size(ctx, room.size()) {
             Ok(egui::load::TexturePoll::Ready { texture }) => Some(texture.size),

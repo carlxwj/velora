@@ -504,6 +504,10 @@ pub struct User {
     pub global_name: Option<String>,
     pub discriminator: Option<String>,
     pub avatar: Option<String>,
+    /// The picture they set for one server, and that server: shown instead
+    /// of `avatar` (see `User::wear`; never part of Discord's user object).
+    #[serde(skip)]
+    pub guild_avatar: Option<(Id, String)>,
     pub bot: bool,
     pub primary_guild: Option<PrimaryGuild>,
     /// Older name for `primary_guild`.
@@ -643,9 +647,10 @@ pub struct ProfileMember {
     pub joined_at: Option<String>,
     /// The display name style they set for this server (replaces their own there).
     pub display_name_styles: Option<DisplayNameStyle>,
-    /// Their picture and decoration for this server.
+    /// Their picture, decoration and nameplate for this server.
     pub avatar: Option<String>,
     pub avatar_decoration_data: Option<AvatarDecoration>,
+    pub collectibles: Option<Collectibles>,
 }
 
 impl ProfileMember {
@@ -823,6 +828,15 @@ impl UserProfile {
         Some(format!("https://cdn.discordapp.com/banners/{}/{hash}.{}?size=600", self.user.id, image_extension(&hash)))
     }
 
+    /// Their banner in `guild`, whose profile this is: the one they set for
+    /// it, else their own.
+    pub fn banner_in(&self, guild: Option<Id>) -> Option<String> {
+        match (guild, self.guild_member_profile.as_ref().and_then(|p| p.banner.as_deref())) {
+            (Some(g), Some(hash)) => Some(format!("https://cdn.discordapp.com/guilds/{g}/users/{}/banners/{hash}.{}?size=600", self.user.id, image_extension(hash))),
+            _ => self.banner_url(),
+        }
+    }
+
     pub fn accent_color(&self) -> Option<u32> {
         self.user_profile.as_ref().and_then(|p| p.accent_color).or(self.user.accent_color)
     }
@@ -906,12 +920,33 @@ impl User {
     }
 
     pub fn avatar_url(&self, size: u32) -> Option<String> {
-        self.avatar.as_ref().map(|hash| {
-            format!(
-                "https://cdn.discordapp.com/avatars/{}/{}.png?size={}",
-                self.id, hash, size
-            )
-        })
+        self.avatar_file("png", size)
+    }
+
+    /// Their picture as `extension`: this server's when they wear one.
+    pub fn avatar_file(&self, extension: &str, size: u32) -> Option<String> {
+        let id = self.id;
+        match &self.guild_avatar {
+            Some((guild, hash)) => Some(format!("https://cdn.discordapp.com/guilds/{guild}/users/{id}/avatars/{hash}.{extension}?size={size}")),
+            None => self.avatar.as_ref().map(|hash| format!("https://cdn.discordapp.com/avatars/{id}/{hash}.{extension}?size={size}")),
+        }
+    }
+
+    /// The picture showing is an animated one (`a_` hash).
+    pub fn avatar_moves(&self) -> bool {
+        self.guild_avatar.as_ref().map(|(_, h)| h).or(self.avatar.as_ref()).is_some_and(|h| h.starts_with("a_"))
+    }
+
+    /// This user with the picture, decoration and nameplate they set for
+    /// `guild`, each replacing their own one when there is one.
+    pub fn wear(&mut self, guild: Id, avatar: Option<&String>, decoration: Option<&AvatarDecoration>, collectibles: Option<&Collectibles>) {
+        self.guild_avatar = avatar.map(|h| (guild, h.clone()));
+        if let Some(d) = decoration {
+            self.avatar_decoration_data = Some(d.clone());
+        }
+        if let Some(c) = collectibles.filter(|c| c.nameplate.is_some()) {
+            self.collectibles = Some(c.clone());
+        }
     }
 
     /// The user's avatar, or Discord's default avatar for them.
@@ -1066,10 +1101,8 @@ pub fn emoji_url(id: Id, animated: bool, size: u32) -> String {
 impl User {
     /// Animated avatar (`a_` hash) as a GIF, else the normal one.
     pub fn avatar_animated(&self, size: u32) -> String {
-        match self.avatar.as_deref() {
-            Some(h) if h.starts_with("a_") => format!("https://cdn.discordapp.com/avatars/{}/{h}.gif?size={size}", self.id),
-            _ => self.avatar_or_default(size),
-        }
+        let gif = if self.avatar_moves() { self.avatar_file("gif", size) } else { None };
+        gif.unwrap_or_else(|| self.avatar_or_default(size))
     }
 }
 
@@ -1411,6 +1444,10 @@ pub struct PartialMember {
     pub nick: Option<String>,
     pub roles: Vec<Id>,
     pub display_name_styles: Option<DisplayNameStyle>,
+    /// Their picture, decoration and nameplate for this server.
+    pub avatar: Option<String>,
+    pub avatar_decoration_data: Option<AvatarDecoration>,
+    pub collectibles: Option<Collectibles>,
 }
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
@@ -2458,6 +2495,28 @@ mod guild_image_tests {
             profile.banner_url().as_deref(),
             Some("https://cdn.discordapp.com/discovery-splashes/7/a_banner.gif?size=600")
         );
+    }
+
+    #[test]
+    fn a_server_picture_replaces_their_own_there() {
+        let mut u = User { id: Id(5), avatar: Some("own".into()), ..Default::default() };
+        let plate = Collectibles { nameplate: Some(Nameplate { asset: "crab/".into(), ..Default::default() }) };
+        u.wear(Id(9), Some(&"a_here".to_string()), None, Some(&plate));
+        assert_eq!(u.nameplate_url().as_deref(), Some("https://cdn.discordapp.com/assets/collectibles/crab/static.png"));
+        assert_eq!(u.avatar_or_default(64), "https://cdn.discordapp.com/guilds/9/users/5/avatars/a_here.png?size=64");
+        assert_eq!(u.avatar_animated(64), "https://cdn.discordapp.com/guilds/9/users/5/avatars/a_here.gif?size=64");
+        u.wear(Id(8), None, None, None);
+        assert_eq!(u.avatar_animated(64), "https://cdn.discordapp.com/avatars/5/own.png?size=64");
+    }
+
+    #[test]
+    fn a_server_banner_replaces_their_own_there() {
+        let meta = |banner: &str| Some(ProfileMeta { banner: Some(banner.into()), ..Default::default() });
+        let mut p = UserProfile { user: User { id: Id(5), ..Default::default() }, user_profile: meta("own"), ..Default::default() };
+        assert_eq!(p.banner_in(Some(Id(9))), p.banner_url());
+        p.guild_member_profile = meta("a_here");
+        assert_eq!(p.banner_in(Some(Id(9))).as_deref(), Some("https://cdn.discordapp.com/guilds/9/users/5/banners/a_here.gif?size=600"));
+        assert_eq!(p.banner_in(None), p.banner_url());
     }
 
     #[test]

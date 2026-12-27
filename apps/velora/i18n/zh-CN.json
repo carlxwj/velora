@@ -3941,7 +3941,7 @@
   "Turn On Camera (once you're connected)": "打开相机（连接后）",
   "Turns off Community features like Server Insights and Server Discovery. Your channels and settings stay.": "关闭服务器 Insights 和发现服务器等社区功能。你的频道和设置会保留。",
   "Turns off announcement, tip and recommendation emails.": "关闭公告、提示和推荐邮件。",
-  "Turns off extras so Velora asks less of your PC: nothing animates, animated emoji stay still, stickers move only when you point at them, and Spotify links show a plain card until you press play. Your Discord settings stay as they are.": "关闭额外功能，让 Velora 对你的电脑要求更低：不播放任何动画，动态表情保持静止，贴纸仅在你指向时才会动，Spotify 链接在你按下播放前只显示简单卡片。你的 Discord 设置保持不变。",
+  "Turns off extras so Velora asks less of your PC: nothing animates but GIFs, animated emoji stay still, stickers move only when you point at them, and Spotify links show a plain card until you press play. Your Discord settings stay as they are.": "关闭额外功能，让 Velora 对你的电脑要求更低：不播放任何动画，动态表情保持静止，贴纸仅在你指向时才会动，Spotify 链接在你按下播放前只显示简单卡片。你的 Discord 设置保持不变。",
   "Type": "类型",
   "Type a name for your thread": "为你的子区输入名称",
   "Type the first message in your thread": "输入你的子区中的第一条消息",

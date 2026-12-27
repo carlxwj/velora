@@ -499,7 +499,8 @@ pub struct Velora {
     /// The bot button / select / form whose answer Velora is waiting for.
     pub interaction: Option<crate::ui::interactions::PendingInteraction>,
     /// The message under which "This interaction failed" shows.
-    pub interaction_failed: Option<Id>,
+    /// (and Discord's reason, when it gave one).
+    pub interaction_failed: Option<(Id, String)>,
     /// A form (modal) an app opened.
     pub bot_modal: Option<crate::ui::interactions::BotModal>,
     /// The open select menu of a message: (message, its custom id).
@@ -934,6 +935,7 @@ impl Velora {
         if let Ok(theme) = crate::diagnostics::dev_var("VELORA_DEV_UI_THEME") {
             prefs.ui_theme = serde_json::from_value(theme.into()).unwrap_or_default();
         }
+        prefs.high_performance |= crate::diagnostics::dev_var("VELORA_DEV_HIGH_PERFORMANCE").is_ok();
         let last_call = if demo { None } else { crate::ui::voice_notice::load(config_dir.as_deref()) };
         crate::emoji::set_skin_tone(prefs.skin_tone);
         crate::features::apply_zoom(&cc.egui_ctx, prefs.zoom);
@@ -2424,6 +2426,10 @@ impl Velora {
                 if let Err(e) = result {
                     log::warn!("interaction: {e}");
                     self.interaction_done(&tag["interact:".len()..], false);
+                    // "Discord returned 403: Channel verification level is too high…"
+                    if let (Some(f), Some((_, why))) = (&mut self.interaction_failed, e.split_once(": ")) {
+                        f.1 = why.to_owned();
+                    }
                 }
             }
             Event::Api { tag, result } if tag.starts_with("thread-ui:") => {
@@ -2529,6 +2535,7 @@ impl Velora {
                         // The gateway's member is the newer one.
                         if let (Some(m), Some(info)) = (p.guild_member.as_mut(), self.store.members.get(&(g, user))) {
                             (m.nick, m.roles, m.display_name_styles) = (info.nick.clone(), info.roles.clone(), info.styles.clone());
+                            (m.avatar, m.avatar_decoration_data, m.collectibles) = (info.avatar.clone(), info.decoration.clone(), info.collectibles.clone());
                         }
                     } else if let Some(member) = &p.guild_member {
                         self.store.remember_profile_member(g, user, member);
@@ -3714,6 +3721,7 @@ impl Velora {
                 self.open_message_requests();
                 return;
             }
+            "discover" => return self.open_discover(),
             "quests" | "shop" | "nitro" | "quest-video" => {
                 use crate::features::StorePage;
                 self.current_guild = None;
@@ -4140,7 +4148,7 @@ impl Velora {
         let minimized = self.out_of_sight(ctx);
         let game = self.overlay.foreground_game();
         let mode = if self.screen == Screen::Main { self.prefs.game_mode } else { GameMode::Off };
-        let now = crate::hibernate::Now { mode, tray: self.prefs.tray_saves_memory, minimized, game };
+        let now = crate::hibernate::Now { mode, tray: self.prefs.tray_saves_memory || crate::ui::lean(), minimized, game };
         let outcome = self.hibernate.update(now, |game| self.overlay.game_running(game), Instant::now());
         let away = outcome.view != View::Full;
         crate::hibernate::set_active(away);

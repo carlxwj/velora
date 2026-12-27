@@ -1869,6 +1869,9 @@ pub fn icon_font(size: f32) -> egui::FontId {
 /// Icon code points: Segoe Fluent Icons ones (most drawn with Discord's own
 /// icon from `fonts/velora-icons.ttf`), plus Discord-only icons in U+F1001…
 pub mod icon {
+    /// The rules channel's ticked book, drawn by `ui::paint_channel_icon`
+    /// (the font doesn't have it).
+    pub const RULES: &str = "\u{F10F0}";
     pub const HASH: &str = "\u{F1001}";
     pub const ANNOUNCEMENT: &str = "\u{F1002}";
     pub const FORUM: &str = "\u{F1003}";

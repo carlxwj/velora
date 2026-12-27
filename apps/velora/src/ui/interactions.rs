@@ -246,7 +246,7 @@ impl Velora {
         if self.interaction.as_ref().is_some_and(|p| p.nonce == nonce) {
             let p = self.interaction.take();
             if !ok {
-                self.interaction_failed = p.and_then(|p| p.msg);
+                self.interaction_failed = p.and_then(|p| p.msg).map(|m| (m, String::new()));
             }
             ours = true;
         }

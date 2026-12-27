@@ -756,7 +756,7 @@ pub(super) fn channel_row(ui: &mut Ui, t: &Theme, selected: bool, unread: bool, 
     };
     let painter = ui.painter_at(inner.shrink2(vec2(0.0, 0.0)));
     if icon_text.chars().next().is_some_and(super::is_icon_char) {
-        super::paint_icon(&painter, Rect::from_center_size(pos2(inner.left() + 18.0, inner.center().y), vec2(20.0, 20.0)), icon_text, icon_c);
+        super::paint_channel_icon(ui, Rect::from_center_size(pos2(inner.left() + 18.0, inner.center().y), vec2(20.0, 20.0)), icon_text, icon_c);
     } else {
         painter.text(pos2(inner.left() + 10.0, inner.center().y), Align2::LEFT_CENTER, icon_text, FontId::proportional(16.0), icon_c);
     }
@@ -1949,6 +1949,8 @@ impl Velora {
         let glass = if banner.is_some() { (scroll_y / 14.67).clamp(0.0, 1.0) } else { 1.0 };
         let badge_traits = real_guild.and_then(|g| self.store.guilds.get(&g)).map(|g| super::guild_badge::Traits::of(&g.guild));
         let guild_badge = badge_traits.and_then(|b| b.badge());
+        // (The header's own painter would cut the shadow off at its bottom.)
+        let over_banner = ui.painter().clone();
         let header = TopBottomPanel::top("sidebar_header")
             .exact_height(super::HEADER)
             .show_separator_line(false)
@@ -1956,7 +1958,7 @@ impl Velora {
             .show_inside(ui, |ui| {
                 let hr = Rect::from_min_max(ui.max_rect().min - vec2(8.0, 0.0), ui.max_rect().max + vec2(8.0, 1.0));
                 if banner.is_some() {
-                    super::guild_pages::paint_header_shadow(&ui.painter().with_clip_rect(column), hr, banner_shown);
+                    super::guild_pages::paint_header_shadow(&over_banner, hr, banner_shown);
                     if glass > 0.0 {
                         // (egui has no backdrop blur: the sidebar's own surface.)
                         match super::theme_surface_shapes(ui.ctx(), hr, 0.0, super::surface::SIDEBAR, &t) {
@@ -2641,9 +2643,9 @@ impl Velora {
                 }
                 ChannelRow::Channel { id, name, kind, .. } => {
                     let selected = chosen;
-                    let glyph = super::channel_icon(*kind);
                     let muted = self.store.channel_muted(*id);
                     let ch = self.store.channels.get(id);
+                    let glyph = ch.map_or_else(|| super::channel_icon(*kind), |c| self.icon_of(c));
                     // Discord's user-limit pill: voice channels with a limit
                     // (10000 means none) that you may join.
                     let users = ch
@@ -2790,7 +2792,7 @@ impl Velora {
                                 let name = user.map(|u| crate::streamer::name(u).into_owned()).unwrap_or_default();
                                 let resp = ui.interact(av, row_id.with(("avatar", uid)), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
                                 super::a11y(&resp, egui::WidgetType::Button, &name);
-                                paint_avatar(ui, av, user.map(|u| u.avatar_or_default(48)), &name);
+                                paint_avatar(ui, av, user.map(|u| self.user_in(u, self.current_guild).avatar_or_default(48)), &name);
                                 if self.is_speaking(uid) {
                                     ui.painter().circle_stroke(av.center(), 13.0, Stroke::new(2.0_f32, Color32::from_rgb(0x23, 0xa5, 0x5a)));
                                 }
@@ -2838,7 +2840,7 @@ impl Velora {
                                 ui.painter().rect_filled(row, 4.0, t.bg_hover);
                             }
                             let av = Rect::from_center_size(pos2(row.left() + 16.0, r.center().y), vec2(24.0, 24.0));
-                            paint_avatar(ui, av, user.as_ref().map(|u| u.avatar_or_default(48)), &uname);
+                            paint_avatar(ui, av, user.as_ref().map(|u| self.user_in(u, self.current_guild).avatar_or_default(48)), &uname);
                             // Green ring while they talk (in the call you are in).
                             if self.is_speaking(uid) {
                                 ui.painter().circle_stroke(av.center(), av.width() / 2.0 + 1.0, Stroke::new(2.0_f32, Color32::from_rgb(0x23, 0xa5, 0x5a)));

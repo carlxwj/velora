@@ -3941,7 +3941,7 @@
   "Turn On Camera (once you're connected)": "開啟相機（連接後）",
   "Turns off Community features like Server Insights and Server Discovery. Your channels and settings stay.": "關閉伺服器分析和探索伺服器等社群功能。你的頻道和設定會保留。",
   "Turns off announcement, tip and recommendation emails.": "關閉公告、提示和推薦郵件。",
-  "Turns off extras so Velora asks less of your PC: nothing animates, animated emoji stay still, stickers move only when you point at them, and Spotify links show a plain card until you press play. Your Discord settings stay as they are.": "關閉額外功能，讓 Velora 對你的電腦要求更低：不播放任何動畫，動態表情符號保持靜止，貼圖僅在你指向時才會動，Spotify 連結在你按下播放前只顯示簡單卡片。你的 Discord 設定保持不變。",
+  "Turns off extras so Velora asks less of your PC: nothing animates but GIFs, animated emoji stay still, stickers move only when you point at them, and Spotify links show a plain card until you press play. Your Discord settings stay as they are.": "關閉額外功能，讓 Velora 對你的電腦要求更低：不播放任何動畫，動態表情符號保持靜止，貼圖僅在你指向時才會動，Spotify 連結在你按下播放前只顯示簡單卡片。你的 Discord 設定保持不變。",
   "Type": "類別",
   "Type a name for your thread": "為你的討論串輸入名稱",
   "Type the first message in your thread": "輸入你討論串中的第一則訊息",

@@ -1845,6 +1845,22 @@ pub async fn run(mut rx: UnboundedReceiver<Command>, em: Emitter) {
                 let skus = if path.contains("&search=") { json!([]) } else { json!(["902", "910", "921"]) };
                 em.emit(Event::Api { tag, result: Ok(json!({ "skus": skus, "pagination": { "total": 60 } })) });
             }
+            // Discover: long and short names, no description, no icon.
+            Command::Api { tag, path, .. } if path.starts_with("/discoverable-guilds") => {
+                let servers = [
+                    ("Marvel Rivals", "The official Discord server for Marvel Rivals. Find the latest news and discuss the game!", 1_033_045, 4_607_936, "VERIFIED"),
+                    ("The Extremely Long Named Community of Crab Enthusiasts and Friends", "One long description. ", 12_511_733, 114_500_353, "PARTNERED"),
+                    ("R", "", 3, 12, "COMMUNITY"),
+                    ("Donaudampfschifffahrtsgesellschaftskapitaen", "Donaudampfschifffahrtsgesellschaftskapitaensmuetzenabzeichen", 511_733, 4_500_353, ""),
+                ];
+                let guilds: Vec<Value> = (0..8)
+                    .map(|i| {
+                        let (name, about, online, members, badge) = servers[i % servers.len()];
+                        json!({ "id": (7000 + i).to_string(), "name": name, "description": about.repeat(if i == 1 { 12 } else { 1 }), "approximate_presence_count": online, "approximate_member_count": members, "features": [badge] })
+                    })
+                    .collect();
+                em.emit(Event::Api { tag, result: Ok(json!({ "guilds": guilds, "total_count": 8 })) });
+            }
             Command::Api { tag, path, .. } if path == "/partner-sdk/storefront-config" => {
                 em.emit(Event::Api { tag, result: Ok(json!({ "storefronts": [{ "application_id": "77", "collectibles_shop_navigation_enabled": true }] })) });
             }

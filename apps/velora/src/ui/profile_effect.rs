@@ -103,13 +103,14 @@ impl Velora {
         // Each layer decoded as wide as the card is on screen, not at its own size.
         let card_px = rect.width() * ctx.pixels_per_point();
         let key = |src: &str| crate::video::effect_key(src, card_px);
-        // (Asked for past its end: a played-through clip asks for no redraw.
-        // At 0 it asked for one every 33 ms, so a card whose effect had long
-        // finished redrew at 30 fps for as long as it stayed open.)
-        let ready = layers.iter().filter_map(|l| l["src"].as_str()).all(|src| crate::video::frame_at(&ctx, &key(src), u64::MAX, false).is_some());
-        let clock = ctx.data(|d| d.get_temp::<Clock>(clock_id)).filter(|c| ready && c.0 == sku.0 && c.1 == opening);
+        let clock = ctx.data(|d| d.get_temp::<Clock>(clock_id)).filter(|c| c.0 == sku.0 && c.1 == opening);
         let Some((_, _, start)) = clock else {
-            ctx.data_mut(|d| d.insert_temp::<Clock>(clock_id, (sku.0, opening, now)));
+            // (Every layer asked for, so they load side by side.)
+            let waiting = layers.iter().filter_map(|l| l["src"].as_str()).filter(|src| !crate::video::prepared(&ctx, &key(src))).count();
+            if waiting == 0 {
+                ctx.data_mut(|d| d.insert_temp::<Clock>(clock_id, (sku.0, opening, now)));
+                ctx.request_repaint();
+            }
             return;
         };
         let time = (now - start) * 1000.0 - INTRO_DELAY_MS;
@@ -127,7 +128,11 @@ impl Velora {
                         wake = Some(wake.map_or(num("duration") - at, |w| w.min(num("duration") - at)));
                     }
                 }
-                Phase::Hidden(Some(ms)) => wake = Some(wake.map_or(ms, |w| w.min(ms))),
+                Phase::Hidden(Some(ms)) => {
+                    // Kept decoded for its turn; one that is over for good isn't.
+                    crate::video::prepared(&ctx, &key(src));
+                    wake = Some(wake.map_or(ms, |w| w.min(ms)));
+                }
                 Phase::Hidden(None) => {}
             }
         }

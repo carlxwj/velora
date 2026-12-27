@@ -10,7 +10,7 @@
 //! thousands of downloads and decodes the moment it opened.) Pictures show
 //! a still frame; only the hovered one plays.
 
-use super::{acronym, animating, paint_cover, paint_text_emoji, ANIMATE_EMOJI};
+use super::{acronym, paint_cover, paint_text_emoji, ANIMATE_EMOJI};
 use crate::app::Velora;
 use crate::backend::Command;
 use crate::emoji::twemoji_url;
@@ -560,7 +560,7 @@ pub(super) fn stop_animation(ctx: &egui::Context, slot: &str) {
 /// Animation frame for a hovered picture (`key` is the file plus `#anim`,
 /// so its frames never replace the still's texture), if it's decoded.
 fn playing(ui: &Ui, key: &str) -> Option<String> {
-    animating().then(|| crate::video::current_frame(ui.ctx(), key, true)).flatten()
+    super::gifs_animating().then(|| crate::video::current_frame(ui.ctx(), key, true)).flatten()
 }
 
 /// What to draw for a sticker `size` points square right now: its animation

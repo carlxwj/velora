@@ -1114,3 +1114,48 @@ pub fn tune_allocator() {
         libmimalloc_sys::mi_option_set(PURGE_DELAY as _, 0);
     }
 }
+
+/// Four processor threads or fewer, or 8 GB of memory or less.
+pub fn small_pc() -> bool {
+    static SMALL: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *SMALL.get_or_init(|| {
+        let forced = dev_var("VELORA_DEV_SMALL_PC").is_ok();
+        forced || is_small(std::thread::available_parallelism().map_or(8, |n| n.get()), total_memory())
+    })
+}
+
+/// (An "8 GB" PC reports a little less than that, or a little more.)
+fn is_small(threads: usize, memory: Option<u64>) -> bool {
+    threads <= 4 || memory.is_some_and(|m| m <= 9 << 30)
+}
+
+#[test]
+fn small_pcs_are_told_apart() {
+    assert!(is_small(4, None) && is_small(16, Some(8 << 30)));
+    assert!(!is_small(8, Some(16 << 30)) && !is_small(8, None));
+}
+
+#[cfg(windows)]
+fn total_memory() -> Option<u64> {
+    /// MEMORYSTATUSEX.
+    #[repr(C)]
+    #[derive(Default)]
+    struct Status {
+        length: u32,
+        load: u32,
+        total: u64,
+        others: [u64; 6],
+    }
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn GlobalMemoryStatusEx(status: *mut Status) -> i32;
+    }
+    let mut status = Status { length: std::mem::size_of::<Status>() as u32, ..Default::default() };
+    // SAFETY: `status` is a MEMORYSTATUSEX with its length set, alive for the call.
+    (unsafe { GlobalMemoryStatusEx(&mut status) } != 0).then_some(status.total)
+}
+
+#[cfg(not(windows))]
+fn total_memory() -> Option<u64> {
+    None
+}

@@ -1790,9 +1790,9 @@ impl Velora {
                             let r = Rect::from_min_size(pos2(r.left(), r.top()), vec2(20.0, 24.0));
                             // (A thread: its channel's first, its own after "›".)
                             let shown = channel.parent_id.filter(|_| channel_kind::is_thread(channel.kind)).and_then(|p| self.store.channels.get(&p)).unwrap_or(&channel);
-                            let g = super::channel_icon(shown.kind);
+                            let g = self.icon_of(shown);
                             let g = if self.store.draws_lock(shown) { super::locked_icon(g) } else { g };
-                            super::paint_icon(ui.painter(), Rect::from_center_size(r.center(), vec2(20.0, 20.0)), g, t.channel_default);
+                            super::paint_channel_icon(ui, Rect::from_center_size(r.center(), vec2(20.0, 20.0)), g, t.channel_default);
                         } else {
                             // Discord: a 20 px avatar 16 px in, its status dot cut into
                             // the bottom-right corner.
@@ -4800,6 +4800,20 @@ impl Velora {
         self.store.members.get(&(self.guild_of(m)?, m.author.id))
     }
 
+    /// The author as they appear here, with the picture they set for this
+    /// server: as it is now, else as the message has it.
+    pub(super) fn author_in<'a>(&self, m: &'a Message) -> std::borrow::Cow<'a, discord::model::User> {
+        let guild = self.guild_of(m);
+        match (guild, m.member.as_ref()) {
+            (Some(g), Some(mem)) if self.live_member(m).is_none() && (mem.avatar.is_some() || mem.avatar_decoration_data.is_some() || mem.collectibles.is_some()) => {
+                let mut user = m.author.clone();
+                user.wear(g, mem.avatar.as_ref(), mem.avatar_decoration_data.as_ref(), mem.collectibles.as_ref());
+                std::borrow::Cow::Owned(user)
+            }
+            _ => self.user_in(&m.author, guild),
+        }
+    }
+
     /// The author's roles here: as they are now, else as the message has them.
     fn author_role_ids<'a>(&'a self, m: &'a Message) -> &'a [Id] {
         match self.live_member(m) {
@@ -5028,7 +5042,7 @@ impl Velora {
             } else {
                 if super::COMPACT_AVATARS.load(std::sync::atomic::Ordering::Relaxed) {
                     let (rect, resp) = ui.allocate_exact_size(vec2(16.0, line), Sense::click());
-                    paint_avatar(ui, Rect::from_center_size(rect.center(), vec2(16.0, 16.0)), Some(m.author.avatar_or_default(32)), m.display_name());
+                    paint_avatar(ui, Rect::from_center_size(rect.center(), vec2(16.0, 16.0)), Some(self.author_in(m).avatar_or_default(32)), m.display_name());
                     open_profile(&resp.on_hover_cursor(CursorIcon::PointingHand), actions);
                 }
                 self.timed_out_icon(ui, m);
@@ -5228,7 +5242,7 @@ impl Velora {
                 match referenced {
                     Some(r) => {
                         let (rect, _) = ui.allocate_exact_size(vec2(16.0, 16.0), Sense::hover());
-                        paint_avatar(ui, rect, Some(r.author.avatar_or_default(32)), r.display_name());
+                        paint_avatar(ui, rect, Some(self.author_in(r).avatar_or_default(32)), r.display_name());
                         // "@name" only when the reply pinged its author, like Discord.
                         let pinged = m.mentions.iter().any(|u| u.id == r.author.id);
                         let rname = self.author_name(r);
@@ -5391,8 +5405,9 @@ impl Velora {
                 if self.shows_timed_out(m) {
                     dimmed.multiply_opacity(0.5);
                 }
-                paint_avatar(&dimmed, rect, Some(super::avatar_uri(&m.author, 80, playing)), m.display_name());
-                if let Some(deco) = super::decoration_uri(&m.author, playing) {
+                let author = self.author_in(m);
+                paint_avatar(&dimmed, rect, Some(super::avatar_uri(&author, 80, playing)), m.display_name());
+                if let Some(deco) = super::decoration_uri(&author, playing) {
                     egui::Image::new(deco).paint_at(&dimmed, rect.expand(rect.width() * 0.1));
                 }
                 open_profile(&resp.on_hover_cursor(CursorIcon::PointingHand), actions);

@@ -447,10 +447,7 @@ fn preview(me: &User, profile: &UserProfile, guild: Option<Id>, d: &Draft, tag: 
         Some(Some(picture)) => Some(picture.uri.clone()),
         Some(None) if guild.is_some() => profile.banner_url(),
         Some(None) => None,
-        None => match (guild, profile.guild_member_profile.as_ref().and_then(|m| m.banner.as_deref())) {
-            (Some(g), Some(hash)) => Some(format!("https://cdn.discordapp.com/guilds/{g}/users/{}/banners/{hash}.{}?size=600", me.id, extension(hash))),
-            _ => profile.banner_url(),
-        },
+        None => profile.banner_in(guild),
     };
     let avatar = match &d.avatar {
         Some(Some(picture)) => picture.uri.clone(),

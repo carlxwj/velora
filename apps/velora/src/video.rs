@@ -79,6 +79,10 @@ pub fn known(url: &str) -> bool {
 }
 /// One shared animation clock: ~30 redraws a second at most.
 const TICK_MS: u64 = 33;
+/// (20 in High Performance Mode: most GIFs have no more pictures than that.)
+fn tick_ms() -> u64 {
+    if crate::ui::high_performance() { 50 } else { TICK_MS }
+}
 /// How long a clip has to stay in view before its file is fetched and
 /// decoded. A channel opening, or a jump to its latest messages, draws the
 /// clips it scrolls past for a frame or two: each one's decode (several MB,
@@ -797,6 +801,15 @@ pub fn frame_at(ctx: &egui::Context, url: &str, at_ms: u64, looped: bool) -> Opt
     frame_of(ctx, url, true, Some((at_ms, looped)))
 }
 
+/// Gets `url`'s clip decoded, and whether it can play from its start now. A
+/// released clip can't: it still has one frame to show, but the rest is being
+/// decoded again. (One that can't be decoded keeps nobody waiting.)
+pub fn prepared(ctx: &egui::Context, url: &str) -> bool {
+    // (Asked for past its end: a played-through clip asks for no redraw.)
+    let _ = frame_at(ctx, url, u64::MAX, false);
+    LOADER.get().is_some_and(|l| l.clips.lock().is_ok_and(|c| matches!(c.get(clip_key(url).as_ref()), Some(State::Ready(..) | State::Failed(_)))))
+}
+
 fn frame_of(ctx: &egui::Context, url: &str, playing: bool, own_clock: Option<(u64, bool)>) -> Option<String> {
     let loader = LOADER.get()?;
     let key = clip_key(url);
@@ -884,9 +897,10 @@ fn frame_of(ctx: &egui::Context, url: &str, playing: bool, own_clock: Option<(u6
     // 33 ms grid so every animation on screen asks for the *same* moment —
     // any number of them then costs ≤ 30 redraws a second.
     let due = t + clip.ends_ms[idx].saturating_sub(now);
-    let mut tick = due.div_ceil(TICK_MS) * TICK_MS;
-    if tick < t + TICK_MS / 3 {
-        tick += TICK_MS; // woke a little early: don't add an extra frame
+    let step = tick_ms();
+    let mut tick = due.div_ceil(step) * step;
+    if tick < t + step / 3 {
+        tick += step; // woke a little early: don't add an extra frame
     }
     // egui wakes one predicted frame *before* any delay it's given (to not
     // overshoot); without adding it back, 33 ms became ~17 ms (60 fps).

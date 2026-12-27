@@ -4096,7 +4096,7 @@
   "Turn On Camera (once you're connected)": "Activer la caméra (une fois connecté)",
   "Turns off Community features like Server Insights and Server Discovery. Your channels and settings stay.": "Désactive les fonctionnalités communautaires comme les Statistiques du serveur et la Découverte de serveurs. Tes salons et tes réglages restent.",
   "Turns off announcement, tip and recommendation emails.": "Désactive les e-mails d'annonces, de conseils et de recommandations.",
-  "Turns off extras so Velora asks less of your PC: nothing animates, animated emoji stay still, stickers move only when you point at them, and Spotify links show a plain card until you press play. Your Discord settings stay as they are.": "Désactive les extras pour que l'appli demande moins à ton PC : rien ne s’anime, les émojis animés restent fixes, les stickers ne bougent que lorsque tu les pointes, et les liens Spotify affichent une simple carte jusqu’à ce que tu appuies sur lecture. Tes paramètres Discord restent inchangés.",
+  "Turns off extras so Velora asks less of your PC: nothing animates but GIFs, animated emoji stay still, stickers move only when you point at them, and Spotify links show a plain card until you press play. Your Discord settings stay as they are.": "Désactive les extras pour que l'appli demande moins à ton PC : rien ne s’anime sauf les GIF, les émojis animés restent fixes, les stickers ne bougent que lorsque tu les pointes, et les liens Spotify affichent une simple carte jusqu’à ce que tu appuies sur lecture. Tes paramètres Discord restent inchangés.",
   "Type a name for your thread": "Saisis un nom pour ton fil",
   "Type the first message in your thread": "Saisis le premier message de ton fil",
   "Type your answer": "Entre ta réponse",

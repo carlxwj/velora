@@ -273,7 +273,7 @@ impl Velora {
         ui.add_space(4.0);
         ui.add(egui::Label::new(RichText::new(crate::i18n::tr("What Velora is using right now: its own process and any helpers it has started. Updated every second while this page is open.")).size(14.0).color(t.text_muted)).wrap());
         ui.add_space(16.0);
-        let desc = "Turns off extras so Velora asks less of your PC: nothing animates, animated emoji stay still, stickers move only when you point at them, and Spotify links show a plain card until you press play. Your Discord settings stay as they are.";
+        let desc = "Turns off extras so Velora asks less of your PC: nothing animates but GIFs, animated emoji stay still, stickers move only when you point at them, and Spotify links show a plain card until you press play. Your Discord settings stay as they are.";
         if let Some(on) = super::settings::toggle_row(ui, t, "High Performance Mode", desc, self.prefs.high_performance) {
             self.prefs.high_performance = on;
             self.save_prefs();

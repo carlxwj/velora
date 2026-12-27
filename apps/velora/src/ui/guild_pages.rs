@@ -783,24 +783,28 @@ pub(super) fn paint_header_shadow(painter: &egui::Painter, header: Rect, opacity
         return;
     }
     let center = pos2(header.center().x, header.top() + 4.0);
-    let (rx, ry, blur) = (header.width() * 0.75, super::HEADER + 1.0, 10.0);
-    let core = Color32::from_black_alpha((0.52 * opacity * 255.0) as u8);
+    let (rx, ry) = (header.width() * 0.75, super::HEADER + 1.0);
+    // What a 10 px blur leaves of an edge, every 5 px from 20 inside it to 20 outside.
+    const EDGE: [f32; 9] = [1.0, 0.93, 0.84, 0.69, 0.5, 0.31, 0.16, 0.07, 0.0];
+    let shade = |k: f32| Color32::from_black_alpha((0.52 * opacity * k * 255.0).round() as u8);
     let mut mesh = egui::Mesh::default();
-    mesh.colored_vertex(center, core);
+    mesh.colored_vertex(center, shade(1.0));
     let n = 48u32;
-    // Inner ring at full strength, outer ring clear: a blurred edge.
-    for ring in 0..2 {
-        let (sx, sy, c) = if ring == 0 { (rx - blur, ry - blur, core) } else { (rx + blur, ry + blur, Color32::TRANSPARENT) };
+    for (ring, k) in EDGE.into_iter().enumerate() {
+        let out = ring as f32 * 5.0 - 20.0;
         for i in 0..n {
             let a = i as f32 / n as f32 * std::f32::consts::TAU;
-            mesh.colored_vertex(center + vec2(a.cos() * sx, a.sin() * sy), c);
+            mesh.colored_vertex(center + vec2(a.cos() * (rx + out), a.sin() * (ry + out)), shade(k));
         }
     }
     for i in 0..n {
         let j = (i + 1) % n;
         mesh.add_triangle(0, 1 + i, 1 + j);
-        mesh.add_triangle(1 + i, 1 + n + i, 1 + n + j);
-        mesh.add_triangle(1 + i, 1 + n + j, 1 + j);
+        for ring in 1..EDGE.len() as u32 {
+            let (inner, outer) = (1 + (ring - 1) * n, 1 + ring * n);
+            mesh.add_triangle(inner + i, outer + i, outer + j);
+            mesh.add_triangle(inner + i, outer + j, inner + j);
+        }
     }
     painter.add(egui::Shape::mesh(mesh));
 }

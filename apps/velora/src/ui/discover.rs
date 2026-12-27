@@ -427,9 +427,10 @@ impl Velora {
         TopBottomPanel::top("preview_bar").exact_height(40.0).show_separator_line(false).frame(Frame::none().fill(self.theme.accent)).show(ctx, |ui| {
             let r = ui.max_rect();
             back = outline_button(ui, pos2(r.left() + 8.0, r.center().y), Some(icon::ARROW_LEFT), tr("Back"), "preview_back", false).clicked();
-            let line = ui.painter().layout_no_wrap(tr("You are currently in preview mode. Join this server to start chatting!").to_string(), medium(14.0), Color32::WHITE);
-            let label = trf("Join {guild}", &[("guild", &name)]);
+            let label = super::elide_text_emoji(ui, &trf("Join {guild}", &[("guild", &name)]), &medium(14.0), (r.width() - 180.0).clamp(60.0, 320.0)).into_owned();
             let join_w = ui.painter().layout_no_wrap(label.clone(), medium(14.0), Color32::WHITE).size().x + 20.0;
+            let line = tr("You are currently in preview mode. Join this server to start chatting!");
+            let line = clipped(ui, line, medium(14.0), Color32::WHITE, (r.width() - 140.0 - join_w).max(0.0), 1);
             let x = (r.center().x - (line.size().x + 12.0 + join_w) / 2.0).max(r.left() + 120.0);
             ui.painter().galley(pos2(x, r.center().y - line.size().y / 2.0), line.clone(), Color32::WHITE);
             join = outline_button(ui, pos2(x + line.size().x + 12.0, r.center().y), None, &label, "preview_join", false).clicked();
@@ -572,6 +573,15 @@ fn outline_button(ui: &mut Ui, left: egui::Pos2, glyph: Option<&str>, label: &st
     resp
 }
 
+/// Between two tabs.
+const TAB_GAP: f32 = 24.0;
+
+/// Search's width in a bar with `room` for it and tabs `tabs` wide: Discord's
+/// 240 px, less where the tabs need it.
+fn search_width(room: f32, tabs: f32) -> f32 {
+    (room - tabs).clamp(144.0, 240.0)
+}
+
 /// Discover's bar: its icon, the tabs (a search's heading instead while one
 /// shows), and Search at the right; over the banner's top on a tab.
 fn bar(ui: &mut Ui, t: &Theme, page: Rect, d: &mut Discover) -> BarAct {
@@ -583,32 +593,42 @@ fn bar(ui: &mut Ui, t: &Theme, page: Rect, d: &mut Discover) -> BarAct {
     ui.painter().hline(bar.x_range(), bar.bottom() - 0.5, Stroke::new(1.0_f32, t.border_subtle));
     let glyph = Rect::from_center_size(pos2(bar.left() + 28.0, bar.center().y), vec2(22.0, 22.0));
     egui::Image::new(super::add_server::tinted_svg("discover-bar", super::add_server::RAIL_DISCOVER, t.header_primary)).paint_at(ui, glyph);
-    let mut x = bar.left() + 60.0;
+    let x = bar.left() + 60.0;
+    let labels: Vec<_> = TABS.iter().map(|tab| ui.painter().layout_no_wrap(tr(tab.label).to_string(), medium(15.0), Color32::WHITE)).collect();
+    let tabs_w = labels.iter().map(|g| g.size().x + TAB_GAP).sum::<f32>();
+    let search_w = search_width(bar.width() - 76.0, if d.search.is_none() { tabs_w } else { 0.0 });
+    let field = Rect::from_min_size(pos2(bar.right() - 16.0 - search_w, bar.center().y - 16.0), vec2(search_w, 32.0));
+    // (Up to Search: tabs that don't fit scroll.)
+    let room = Rect::from_min_max(pos2(x, bar.top()), pos2(field.left() - 12.0, bar.bottom()));
     match &d.search {
         Some(s) => {
             let heading = trf("Search results for \"{query}\"", &[("query", &s.query)]);
-            let clip = Rect::from_min_max(pos2(x, bar.top()), pos2(bar.right() - 280.0, bar.bottom()));
-            ui.painter().with_clip_rect(clip).text(pos2(x, bar.center().y), Align2::LEFT_CENTER, heading, medium(15.0), t.header_primary);
+            let heading = clipped(ui, &heading, medium(15.0), t.header_primary, room.width(), 1);
+            ui.painter().galley(pos2(x, bar.center().y - heading.size().y / 2.0), heading, t.header_primary);
         }
         None => {
-            for (i, tab) in TABS.iter().enumerate() {
-                let selected = d.tab == i;
-                let g = ui.painter().layout_no_wrap(tr(tab.label).to_string(), medium(15.0), Color32::WHITE);
-                let r = Rect::from_min_size(pos2(x, bar.top()), vec2(g.size().x, BAR_H - 1.0));
-                let resp = ui.interact(r, egui::Id::new(("discover_tab", i)), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
-                let color = if selected || resp.hovered() { t.header_primary } else { t.header_secondary };
-                ui.painter().galley_with_override_text_color(pos2(x, bar.center().y - g.size().y / 2.0), g.clone(), color);
-                if selected {
-                    ui.painter().rect_filled(Rect::from_min_max(pos2(x, bar.bottom() - 3.0), pos2(x + g.size().x, bar.bottom() - 1.0)), 1.0, t.header_primary);
+            let mut row = ui.new_child(egui::UiBuilder::new().max_rect(room).layout(egui::Layout::left_to_right(egui::Align::Min)));
+            row.style_mut().always_scroll_the_only_direction = true;
+            row.spacing_mut().item_spacing = vec2(TAB_GAP, 0.0);
+            egui::ScrollArea::horizontal().id_salt("discover_tabs").scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden).show(&mut row, |ui| {
+                for (i, g) in labels.into_iter().enumerate() {
+                    let selected = d.tab == i;
+                    let (r, resp) = ui.allocate_exact_size(vec2(g.size().x, BAR_H - 1.0), Sense::click());
+                    let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
+                    let color = if selected || resp.hovered() { t.header_primary } else { t.header_secondary };
+                    if selected {
+                        ui.painter().rect_filled(Rect::from_min_max(pos2(r.left(), bar.bottom() - 3.0), pos2(r.right(), bar.bottom() - 1.0)), 1.0, t.header_primary);
+                    }
+                    ui.painter().galley_with_override_text_color(pos2(r.left(), bar.center().y - g.size().y / 2.0), g, color);
+                    if resp.clicked() {
+                        act.tab = Some(i);
+                        // (One half hidden comes into view whole.)
+                        resp.scroll_to_me(None);
+                    }
                 }
-                if resp.clicked() {
-                    act.tab = Some(i);
-                }
-                x += g.size().x + 24.0;
-            }
+            });
         }
     }
-    let field = Rect::from_min_size(pos2(bar.right() - 16.0 - 240.0, bar.center().y - 16.0), vec2(240.0, 32.0));
     ui.painter().rect(field, 8.0, Color32::from_black_alpha(60), Stroke::new(1.0_f32, crate::style::rgba(151, 151, 159, 51)));
     ui.painter().text(pos2(field.left() + 16.0, field.center().y), Align2::CENTER_CENTER, icon::SEARCH, crate::style::icon_font(14.0), t.interactive_normal);
     let clear_w = if d.search.is_some() { 24.0 } else { 0.0 };
@@ -641,9 +661,13 @@ fn columns(ui: &Ui) -> (usize, f32, f32) {
 /// A tab: its banner, its heading, and its servers. Returns the card clicked.
 fn tab_page(ui: &mut Ui, t: &Theme, tab: &Tab, list: Option<&Listing>, opening: Option<Id>) -> Option<Id> {
     let (cols, card_w, left) = columns(ui);
-    let (hero, _) = ui.allocate_exact_size(vec2(ui.available_width(), HERO_H), Sense::hover());
+    let [head, sub] = hero_text(ui, (ui.max_rect().right() - left - 43.0).min(640.0), tab);
+    // (Taller than Discord's where a narrow window breaks the title over more lines.)
+    let below = 88.0 + head.size().y + 12.0;
+    let (hero, _) = ui.allocate_exact_size(vec2(ui.available_width(), HERO_H.max(below + sub.size().y + 40.0)), Sense::hover());
     hero_fill(ui.painter(), hero, true);
-    hero_text(ui, hero, left + 11.0, tab);
+    ui.painter().galley(pos2(left + 11.0, hero.top() + 88.0), head, Color32::WHITE);
+    ui.painter().galley(pos2(left + 11.0, hero.top() + below), sub, Color32::WHITE);
     ui.add_space(24.0);
     let (hr, _) = ui.allocate_exact_size(vec2(ui.available_width(), 28.0), Sense::hover());
     ui.painter().text(pos2(left + 11.0, hr.center().y), Align2::LEFT_CENTER, tr(tab.heading), bold_font(20.0), t.header_primary);
@@ -729,16 +753,16 @@ fn cards(ui: &mut Ui, t: &Theme, servers: &[Server], cols: usize, card_w: f32, l
     open
 }
 
-/// The banner's title (display face capitals) and the line under it, from `left`.
-fn hero_text(ui: &Ui, hero: Rect, left: f32, tab: &Tab) {
-    let font = FontId::new(46.0, egui::FontFamily::Name(crate::style::DISPLAY_BOLD.into()));
-    let width = (hero.right() - left - 32.0).min(640.0);
-    let head = ui.painter().layout(tr(tab.title).to_uppercase(), font, Color32::WHITE, width);
-    let top = hero.top() + 88.0;
-    let below = top + head.size().y;
-    ui.painter().galley(pos2(left, top), head, Color32::WHITE);
+/// The banner's title (display face capitals) and the line under it, `width` wide.
+fn hero_text(ui: &Ui, width: f32, tab: &Tab) -> [std::sync::Arc<egui::Galley>; 2] {
+    let title = tr(tab.title).to_uppercase();
+    let font = |size: f32| FontId::new(size, egui::FontFamily::Name(crate::style::DISPLAY_BOLD.into()));
+    // (Smaller where a word and its space are too wide, rather than broken in two.)
+    let word = title.split_whitespace().map(|w| ui.painter().layout_no_wrap(format!("{w} "), font(46.0), Color32::WHITE).size().x).fold(1.0, f32::max);
+    let size = (46.0 * (width / (word + 1.0)).min(1.0)).floor().max(16.0);
+    let head = ui.painter().layout(title, font(size), Color32::WHITE, width);
     let sub = ui.painter().layout(tr(tab.blurb).to_string(), FontId::proportional(16.0), crate::style::rgba(219, 222, 225, 255), width);
-    ui.painter().galley(pos2(left, below + 12.0), sub, Color32::WHITE);
+    [head, sub]
 }
 
 /// Discord's banner: blue at the left fading to near black at the right,
@@ -786,7 +810,10 @@ fn server_card(ui: &mut Ui, t: &Theme, rect: Rect, s: &Server, opening: bool) ->
     let icon = s.icon.as_deref().map(|url| super::anim_if(url, super::animating() && resp.hovered()));
     if !icon.as_deref().is_some_and(|url| super::paint_squircle_image(ui, icon_r, url)) {
         super::fill_squircle(ui.painter(), icon_r, t.bg_tertiary);
-        ui.painter().with_clip_rect(icon_r).text(icon_r.center(), Align2::CENTER_CENTER, super::acronym(&s.name), medium(16.0), t.header_primary);
+        // (Four letters at most: a long name's would run past the icon.)
+        let letters: String = super::acronym(&s.name).chars().take(4).collect();
+        let font = medium(if letters.chars().count() > 2 { 13.0 } else { 16.0 });
+        ui.painter().with_clip_rect(icon_r).text(icon_r.center(), Align2::CENTER_CENTER, letters, font, t.header_primary);
     }
     let x = rect.left() + 16.0;
     let width = rect.width() - 32.0;
@@ -800,7 +827,7 @@ fn server_card(ui: &mut Ui, t: &Theme, rect: Rect, s: &Server, opening: bool) ->
     ui.painter().galley(pos2(name_x, name_y - name.size().y / 2.0), name, t.header_primary);
     let about = clipped(ui, &s.description, FontId::proportional(14.0), t.text_normal, width, 3);
     ui.painter().galley(pos2(x, name_y + 16.0), about, t.text_normal);
-    paint_counts(ui, t, pos2(x, rect.bottom() - 24.0), s);
+    paint_counts(ui, t, pos2(x, rect.bottom() - 24.0), width, s);
     if opening {
         ui.painter().rect_filled(rect, 8.0, Color32::from_black_alpha(120));
         egui::Spinner::new().size(24.0).paint_at(ui, Rect::from_center_size(rect.center(), vec2(24.0, 24.0)));
@@ -808,15 +835,21 @@ fn server_card(ui: &mut Ui, t: &Theme, rect: Rect, s: &Server, opening: bool) ->
     resp
 }
 
-/// "● 1,036,048 Online   ● 4,621,884 Members", from `at` (left, centre line).
-fn paint_counts(ui: &Ui, t: &Theme, at: egui::Pos2, s: &Server) {
+/// "● 1,036,048 Online   ● 4,621,884 Members", from `at` (left, centre line),
+/// closer together and cut short where `width` is too little.
+fn paint_counts(ui: &Ui, t: &Theme, at: egui::Pos2, width: f32, s: &Server) {
     let mut x = at.x;
     let online = s.online.map(|n| (Color32::from_rgb(0x23, 0xa5, 0x5a), trf("{n} Online", &[("n", &super::popups::group_digits(n))])));
     let members = s.members.map(|n| (crate::style::rgba(128, 132, 142, 255), trf("{n} Members", &[("n", &super::popups::group_digits(n))])));
-    for (dot, text) in online.into_iter().chain(members) {
+    let counts: Vec<_> = online.into_iter().chain(members).collect();
+    let whole = counts.iter().map(|(_, text)| 28.0 + ui.painter().layout_no_wrap(text.clone(), FontId::proportional(12.0), t.header_secondary).size().x).sum::<f32>() - 16.0;
+    let (font, gap) = if whole > width { (FontId::proportional(11.0), 8.0) } else { (FontId::proportional(12.0), 16.0) };
+    for (dot, text) in counts {
         ui.painter().circle_filled(pos2(x + 4.0, at.y), 4.0, dot);
-        let r = ui.painter().text(pos2(x + 12.0, at.y), Align2::LEFT_CENTER, text, FontId::proportional(12.0), t.header_secondary);
-        x = r.right() + 16.0;
+        let g = clipped(ui, &text, font.clone(), t.header_secondary, (at.x + width - x - 12.0).max(0.0), 1);
+        let w = g.size().x;
+        ui.painter().galley(pos2(x + 12.0, at.y - g.size().y / 2.0), g, t.header_secondary);
+        x += 12.0 + w + gap;
     }
 }
 
@@ -861,6 +894,11 @@ mod tests {
         assert!((grid(1481.0).1 - 303.0).abs() < 0.5, "Discord's 302 px cards at 1920 px");
         assert_eq!(grid(600.0).0, 2);
         assert_eq!(grid(200.0).0, 1);
+    }
+
+    #[test]
+    fn search_gives_way_to_the_tabs() {
+        assert_eq!([search_width(1000.0, 700.0), search_width(900.0, 700.0), search_width(300.0, 700.0)], [240.0, 200.0, 144.0]);
     }
 
     #[test]

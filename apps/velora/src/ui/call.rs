@@ -579,7 +579,7 @@ impl Velora {
             .map(|id| (id, false))
             .chain(ringing.into_iter().map(|id| (id, true)))
             .flat_map(|(id, ringing)| {
-                let user = if Some(id) == me { self.store.me.clone() } else { self.store.users.get(&id).cloned() };
+                let user = if Some(id) == me { self.store.me.as_ref() } else { self.store.users.get(&id) }.map(|u| self.user_in(u, gid).into_owned());
                 let nick = self.store.nick_in(gid, Some(channel), id);
                 // (Empty until their name arrives: the tile shows a stand-in bar.)
                 let name = nick.or_else(|| user.as_ref().map(|u| crate::streamer::name(u).into_owned())).unwrap_or_default();

@@ -1183,13 +1183,15 @@ impl Velora {
         if m.content.is_empty() && m.edited_timestamp.is_some() && m.meta.edit_history.is_empty() && !m.meta.deleted {
             ui.label(RichText::new(crate::i18n::tr("(edited)")).size(10.0).color(t.text_muted));
         }
-        if self.interaction_failed == Some(m.id) {
-            ui.horizontal(|ui| {
+        if let Some((_, why)) = self.interaction_failed.as_ref().filter(|(id, _)| *id == m.id) {
+            ui.horizontal_wrapped(|ui| {
                 ui.spacing_mut().item_spacing.x = 4.0;
                 let (r, _) = ui.allocate_exact_size(vec2(16.0, 16.0), Sense::hover());
                 ui.painter().circle_filled(r.center(), 7.0, t.danger);
                 ui.painter().text(r.center(), Align2::CENTER_CENTER, "!", bold_font(11.0), Color32::WHITE);
-                ui.label(RichText::new(crate::i18n::tr("This interaction failed")).size(12.0).color(t.danger));
+                let failed = crate::i18n::tr("This interaction failed");
+                let text = if why.is_empty() { failed.to_owned() } else { format!("{failed} ({why})") };
+                ui.label(RichText::new(text).size(12.0).color(t.danger));
             });
         }
         if m.flags & (1 << 6) != 0 {

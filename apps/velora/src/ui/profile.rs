@@ -808,6 +808,14 @@ impl Velora {
         self.profiles.get(&self.profile_key_for(user, guild)?).and_then(|r| r.as_ref().ok())
     }
 
+    /// The banner `user` set for `guild` (or their own), as far as Velora
+    /// knows.
+    fn nitro_banner(&self, user: Id, guild: Option<Id>) -> Option<String> {
+        let key = self.profile_key_for(user, guild)?;
+        // (Another server's profile stands in while this one's loads: not its banner.)
+        self.profiles.get(&key)?.as_ref().ok()?.banner_in(guild.filter(|_| key.1 == guild))
+    }
+
     /// The raw (undimmed) theme colours: (primary, accent).
     fn theme_raw(&self, user: Id, guild: Option<Id>) -> Option<(Color32, Color32)> {
         let (a, b) = self.theme_colors(user, guild)?;
@@ -1318,6 +1326,14 @@ impl Velora {
         if let Some(style) = member.as_ref().and_then(|m| m.display_name_styles.clone()).or_else(|| self.store.member_style(guild, user.id).cloned()) {
             user.display_name_styles = Some(style);
         }
+        // So do their picture and its decoration.
+        if let Some(g) = guild {
+            match (&member, self.store.members.get(&(g, user.id))) {
+                (Some(m), _) => user.wear(g, m.avatar.as_ref(), m.avatar_decoration_data.as_ref(), m.collectibles.as_ref()),
+                (None, Some(m)) => user.wear(g, m.avatar.as_ref(), m.decoration.as_ref(), m.collectibles.as_ref()),
+                (None, None) => user.guild_avatar.clone_from(&original.guild_avatar),
+            }
+        }
 
         ui.set_width(w);
         // Banner.
@@ -1347,7 +1363,7 @@ impl Velora {
         let banner_url = match &edit {
             Some(e) => e.banner.map(str::to_string),
             None => {
-                let nitro = profile.and_then(|p| p.banner_url());
+                let nitro = self.nitro_banner(user.id, guild);
                 self.banner_with_usrbg(user.id, nitro)
             }
         };
@@ -2858,7 +2874,7 @@ impl Velora {
         let is_me = Some(user.id) == self.store.me_id();
         let blocked = self.store.relationships.get(&user.id).is_some_and(|r| r.kind == 2);
         let profile = self.profile_for(user.id, guild);
-        let nitro = profile.and_then(|p| p.banner_url()).map(|u| u.replace("size=600", "size=1024"));
+        let nitro = self.nitro_banner(user.id, guild).map(|u| u.replace("size=600", "size=1024"));
         let banner = self.banner_with_usrbg(user.id, nitro);
         // Servers you may invite people to and they aren't in already.
         let shared: Vec<Id> = profile.map(|p| p.mutual_guilds.iter().map(|g| g.id).collect()).unwrap_or_default();
@@ -3625,7 +3641,7 @@ impl Velora {
                     let mut shapes = Vec::new();
                     fade_rrect(&mut shapes, modal, corner, 300.0, theme::modal_shade(base, dark, 0.8), theme::modal_shade(base, dark, 0.2));
                     ui.painter().extend(shapes);
-                    let nitro = profile.as_ref().and_then(|p| p.banner_url());
+                    let nitro = self.nitro_banner(user.id, guild);
                     if let Some(banner) = self.banner_with_usrbg(user.id, nitro) {
                         paint_backdrop(ui, modal, corner, &banner, if dark { 0.3 } else { 0.4 });
                     }
@@ -4552,10 +4568,7 @@ impl Velora {
 /// A user's avatar colour as Discord picks it for a banner-less profile
 /// (see `palette`); asks for the picture until it's decoded.
 pub(super) fn avatar_palette(ctx: &egui::Context, user: &User) -> Option<Color32> {
-    let uri = match &user.avatar {
-        Some(h) => format!("https://cdn.discordapp.com/avatars/{}/{h}.webp?size=128", user.id),
-        None => user.avatar_or_default(128),
-    };
+    let uri = user.avatar_file("webp", 128).unwrap_or_else(|| user.avatar_or_default(128));
     if let Some([r, g, b]) = crate::palette::get(&uri) {
         return Some(Color32::from_rgb(r, g, b));
     }

@@ -1,5 +1,28 @@
 # Changelog
 
+## Unreleased
+
+### Changed
+
+- **High Performance Mode:** GIFs keep playing, and Velora draws at most 60 frames a second. In a test channel with
+  50 messages a second, it uses 3% of a processor core instead of 57%.
+- Shop and Quests pictures are decoded at the size they are shown, which takes less memory.
+- PCs with 8 GB of memory or less, or up to 4 processor threads, keep fewer pictures in memory.
+- Bundles in the shop zoom in when you point at them.
+
+### Fixed
+
+- With Liquid Glass, the idle status is a moon again instead of a plain yellow disc. Do Not Disturb, offline and
+  mobile have their cut-outs back too.
+- Pointing at a card in the shop no longer pushes the cards next to it to the right.
+- Discover fits narrow windows: the tabs no longer run under the search box, and the banner grows with its text.
+- The shadow behind a server's name fades out over its banner instead of stopping at a hard line.
+- When Discord refuses a click on an app's button, its reason is shown next to "This interaction failed".
+- The picture, banner, avatar decoration and nameplate someone set for one server are shown there instead of their
+  usual ones.
+- A profile effect plays its opening animation every time the profile is opened.
+- Role icons are shown in the member list, and a server's rules channel has its own icon.
+
 ## 1.2.0
 
 ### New

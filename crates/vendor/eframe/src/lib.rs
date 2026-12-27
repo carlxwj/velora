@@ -179,7 +179,7 @@ pub use native::file_storage::storage_dir;
 /// Velora: see `native::glow_integration::DISPLAY_HZ`.
 #[cfg(not(target_arch = "wasm32"))]
 #[cfg(feature = "glow")]
-pub use native::DISPLAY_HZ;
+pub use native::{DISPLAY_HZ, MAX_HZ};
 
 /// Velora: see `native::frozen`.
 #[cfg(all(feature = "glow", target_os = "windows"))]

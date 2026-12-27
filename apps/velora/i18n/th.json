@@ -3940,7 +3940,7 @@
   "Turn On Camera (once you're connected)": "เปิดกล้อง (เมื่อเชื่อมต่อแล้ว)",
   "Turns off Community features like Server Insights and Server Discovery. Your channels and settings stay.": "ปิดฟีเจอร์คอมมูนิตี้ เช่น ข้อมูลเชิงลึกของเซิร์ฟเวอร์และการค้นพบเซิร์ฟเวอร์ ช่องและการตั้งค่าของคุณจะยังอยู่",
   "Turns off announcement, tip and recommendation emails.": "ปิดอีเมลประกาศ เคล็ดลับ และคำแนะนำ",
-  "Turns off extras so Velora asks less of your PC: nothing animates, animated emoji stay still, stickers move only when you point at them, and Spotify links show a plain card until you press play. Your Discord settings stay as they are.": "ปิดส่วนเสริมเพื่อให้ Velora ใช้ทรัพยากรพีซีของคุณน้อยลง: ไม่มีอะไรเคลื่อนไหว อีโมจิเคลื่อนไหวจะอยู่นิ่ง สติกเกอร์จะขยับเมื่อคุณชี้เมาส์เท่านั้น และลิงก์ Spotify จะแสดงการ์ดธรรมดาจนกว่าคุณจะกดเล่น การตั้งค่า Discord ของคุณจะไม่เปลี่ยนแปลง",
+  "Turns off extras so Velora asks less of your PC: nothing animates but GIFs, animated emoji stay still, stickers move only when you point at them, and Spotify links show a plain card until you press play. Your Discord settings stay as they are.": "ปิดส่วนเสริมเพื่อให้ Velora ใช้ทรัพยากรพีซีของคุณน้อยลง: ไม่มีอะไรเคลื่อนไหว อีโมจิเคลื่อนไหวจะอยู่นิ่ง สติกเกอร์จะขยับเมื่อคุณชี้เมาส์เท่านั้น และลิงก์ Spotify จะแสดงการ์ดธรรมดาจนกว่าคุณจะกดเล่น การตั้งค่า Discord ของคุณจะไม่เปลี่ยนแปลง",
   "Type": "ประเภท",
   "Type a name for your thread": "พิมพ์ชื่อเธรดของคุณ",
   "Type the first message in your thread": "พิมพ์ข้อความแรกในเธรดของคุณ",

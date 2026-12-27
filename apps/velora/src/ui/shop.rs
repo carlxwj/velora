@@ -788,7 +788,7 @@ fn paint_hero(ui: &mut Ui, t: &Theme, hero: &Hero) -> bool {
         }
         match hero.logo {
             Some(url) => {
-                let logo = egui::Image::new(url);
+                let logo = egui::Image::new(logo_at(ui, url, hero.logo_h));
                 if let Ok(egui::load::TexturePoll::Ready { texture }) = logo.load_for_size(ui.ctx(), head.size()) {
                     let scale = (hero.logo_h / texture.size.y.max(1.0)).min(540.0_f32.min(room) / texture.size.x.max(1.0));
                     let size = texture.size * scale;
@@ -924,6 +924,12 @@ fn shop_feed(ui: &mut Ui, t: &Theme, block: &ShopBlock, found: Option<&(String, 
     });
 }
 
+/// `url` decoded for a logo `h` points tall, whatever its width: a banner's
+/// logo is up to 3400 pixels wide, 18 MB of video memory for a corner of it.
+fn logo_at(ui: &Ui, url: &str, h: f32) -> String {
+    format!("{url}#fit=1x{}", (h * ui.ctx().pixels_per_point()).ceil() as u32)
+}
+
 /// A text block over a picture across the column.
 fn wide_banner(ui: &mut Ui, t: &Theme, block: &ShopBlock, w: f32) {
     ui.add_space(32.0);
@@ -933,7 +939,7 @@ fn wide_banner(ui: &mut Ui, t: &Theme, block: &ShopBlock, w: f32) {
     }
     ui.painter().rect_filled(rect, 16.0, Color32::BLACK);
     if let Some(url) = &block.wide_banner_url {
-        paint_cover_at(ui, rect, url, Rounding::same(16.0), vec2(1.0, 0.5));
+        paint_cover_at(ui, rect, &super::fitted(ui, url, rect.size()), Rounding::same(16.0), vec2(1.0, 0.5));
     }
     ui.painter().rect_stroke(rect.shrink(0.5), 16.0, Stroke::new(1.0_f32, t.border_subtle));
     let text = |s: &Option<String>, font, color: Color32| ui.painter().layout(s.clone().unwrap_or_default(), font, color, 400.0_f32.min(w - 48.0));
@@ -942,7 +948,7 @@ fn wide_banner(ui: &mut Ui, t: &Theme, block: &ShopBlock, w: f32) {
     let logo_h = if block.logo_url.is_some() { 36.0 + 12.0 } else { 0.0 };
     let mut at = pos2(rect.left() + 32.0, rect.center().y - (logo_h + title.size().y + 8.0 + body.size().y) / 2.0);
     if let Some(url) = &block.logo_url {
-        let logo = egui::Image::new(url.as_str());
+        let logo = egui::Image::new(logo_at(ui, url, 36.0));
         if let Ok(egui::load::TexturePoll::Ready { texture }) = logo.load_for_size(ui.ctx(), vec2(216.0, 36.0)) {
             logo.paint_at(ui, Rect::from_min_size(at, texture.size * (36.0 / texture.size.y.max(1.0))));
         }
@@ -1245,12 +1251,13 @@ pub(super) fn product_card(ui: &mut Ui, t: &Theme, group: &ShopProduct, w: f32, 
     super::gradient::rounded_rect(ui.painter(), rect, round, 180.0, &[(0.0, back), (1.0, back)]);
     // Discord's 0.25 s, easing out.
     let lift = ui.ctx().animate_bool_with_time_and_easing(resp.id.with("lift"), hovered, if super::animating() { 0.25 } else { 0.0 }, egui::emath::easing::cubic_out);
-    // (A bundle's ready-made picture stays put.)
+    // (A bundle's ready-made picture grows instead: 0.3 s, easing in and out.)
+    let zoom = ui.ctx().animate_bool_with_time_and_easing(resp.id.with("zoom"), hovered, if super::animating() { 0.3 } else { 0.0 }, egui::emath::easing::sin_in_out);
     let ready_made = p.preview_assets.as_ref().is_some_and(|a| a.fg_static.is_some());
     let mut art = ui.new_child(UiBuilder::new().max_rect(rect));
     art.set_clip_rect(ui.clip_rect().intersect(rect.shrink(1.0)));
     let zone = Rect::from_min_max(rect.min, rect.max - vec2(0.0, 56.0)).translate(vec2(0.0, if ready_made { 0.0 } else { -6.0 * lift }));
-    product_art(&art, t, rect, zone, p, who, hovered);
+    product_art(&art, t, rect, zone, p, who, (hovered, 1.0 + 0.08 * zoom));
     let foot = Rect::from_min_max(pos2(rect.left(), rect.bottom() - if p.kind == 1000 { 100.0 } else { 146.0 }), rect.max);
     if ready_made {
         // Discord's two shades, the second over the first as it's hovered.
@@ -1298,7 +1305,9 @@ pub(super) fn product_card(ui: &mut Ui, t: &Theme, group: &ShopProduct, w: f32, 
     let price = money.map(|m| m.display_in(crate::i18n::locale())).or(orbs.map(|o| o.amount.to_string())).unwrap_or_default();
     let mut buy = false;
     if rise > 0.0 {
-        ui.scope(|ui| {
+        // (Not a `scope`: that takes a place in the row, and the cards after moved.)
+        {
+            let ui = &mut ui.new_child(UiBuilder::new().max_rect(rect));
             ui.multiply_opacity(rise);
             let top = rect.bottom() - 44.0 + 6.4 * (1.0 - rise);
             let gift = Rect::from_min_size(pos2(right - 32.0, top), vec2(32.0, 32.0));
@@ -1306,7 +1315,7 @@ pub(super) fn product_card(ui: &mut Ui, t: &Theme, group: &ShopProduct, w: f32, 
             let label = trf("Buy for {price}", &[("price", &price)]);
             buy = Button::primary(&label).size(Size::Sm).show_at(ui, t, b, resp.id.with("buy")).clicked();
             buy |= Button::primary("").size(Size::Sm).icon(icon::GIFT).show_at(ui, t, gift, resp.id.with("gift")).on_hover_text(tr("Send as a Gift")).clicked();
-        });
+        }
     }
     if buy {
         return Some(StoreAction::Open(product_url(p.sku_id)));
@@ -1409,14 +1418,14 @@ fn nitro_coins(ui: &Ui, c: egui::Pos2) {
 
 /// `product` in use, in `zone` (or across the whole `card`), as Discord
 /// previews each kind.
-fn product_art(ui: &Ui, t: &Theme, card: Rect, zone: Rect, product: &ShopProduct, who: &Shopper, hovered: bool) {
+fn product_art(ui: &Ui, t: &Theme, card: Rect, zone: Rect, product: &ShopProduct, who: &Shopper, (hovered, zoom): (bool, f32)) {
     let round = Rounding::same(8.0);
     let cover = |url: &str, rect: Rect, keep: egui::Vec2| paint_cover_at(ui, rect, &super::fitted(ui, url, rect.size()), round, keep);
     if let Some(url) = product.preview_assets.as_ref().and_then(|a| a.fg_static.as_deref()) {
         if let Some(back) = product.preview_assets.as_ref().and_then(|a| a.bg_static.as_deref()) {
             cover(back, card, vec2(0.5, 0.5));
         }
-        return cover(url, card, vec2(0.5, 1.0));
+        return super::paint_cover_zoomed(ui, card, &super::fitted(ui, url, card.size()), round, vec2(0.5, 1.0), zoom);
     }
     let Some(item) = product.items.iter().find(|i| i.kind == 3 || i.preview().is_some()) else {
         // The Orbs badge, else Nitro credits (Discord animates its coins).
@@ -1448,7 +1457,7 @@ fn product_art(ui: &Ui, t: &Theme, card: Rect, zone: Rect, product: &ShopProduct
                 ui.painter().rect_filled(Rect::from_min_size(pos2(card.left() + 62.0, y - 6.5), vec2(card.width() * 0.44, 13.0)), 6.5, ink);
             }
             let row = Rect::from_center_size(zone.center(), vec2(card.width() - 16.0, 42.0));
-            paint_cover_at(ui, row, &plate, round, vec2(1.0, 0.5));
+            paint_cover_at(ui, row, &super::fitted(ui, &plate, row.size()), round, vec2(1.0, 0.5));
             let avatar = Rect::from_center_size(pos2(card.left() + 33.0, row.center().y), vec2(32.0, 32.0));
             if hovered {
                 paint_avatar(ui, avatar, Some(who.me.avatar_or_default(64)), who.me.display_name());
@@ -1466,7 +1475,7 @@ fn product_art(ui: &Ui, t: &Theme, card: Rect, zone: Rect, product: &ShopProduct
             let shapes = shapes(ui.ctx(), profile);
             ui.painter().extend(shapes.back);
             ui.painter().rect_filled(profile, 4.0, if t.light { Color32::from_gray(240) } else { Color32::from_rgb(24, 24, 27) });
-            egui::Image::new(FRAME_PROFILE).rounding(4.0).paint_at(ui, profile);
+            egui::Image::new(super::fitted(ui, FRAME_PROFILE, profile.size())).rounding(4.0).paint_at(ui, profile);
             ui.painter().rect_stroke(profile, 4.0, Stroke::new(1.0_f32, overlay(0.2)));
             ui.painter().extend(shapes.front);
         }
@@ -1489,6 +1498,34 @@ mod tests {
         let p: ShopProduct = serde_json::from_value(serde_json::json!({ "prices": { "0": { "country_prices": { "prices": [{ "amount": 4100, "currency": "discord_orb", "exponent": 0 }] } } } })).unwrap();
         assert_eq!(orb_price(&p).map(|m| m.amount), Some(4100));
         assert!(orb_price(&ShopProduct::default()).is_none());
+    }
+
+    #[test]
+    fn a_hovered_card_leaves_the_next_one_in_place() {
+        let ctx = egui::Context::default();
+        crate::style::install_fonts(&ctx);
+        let t = Theme::default();
+        let me = discord::model::User::default();
+        let p: ShopProduct = serde_json::from_value(serde_json::json!({ "sku_id": "1", "name": "Pack", "type": 1000, "prices": { "0": { "country_prices": { "prices": [{ "amount": 899, "currency": "eur", "exponent": 2 }] } } } })).unwrap();
+        let mut frame = |time: f64, pointer: egui::Pos2| {
+            let mut next = 0.0;
+            let input = egui::RawInput { time: Some(time), events: vec![egui::Event::PointerMoved(pointer)], ..Default::default() };
+            let _ = ctx.run(input, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = GAP;
+                        let who = Shopper { me: &me, nitro: false, orbs: None };
+                        product_card(ui, &t, &p, 200.0, &who);
+                        next = ui.cursor().left();
+                    });
+                });
+            });
+            next
+        };
+        let still = frame(0.0, pos2(900.0, 900.0));
+        for i in 1..6 {
+            assert_eq!(frame(i as f64 * 0.1, pos2(100.0, 100.0)), still);
+        }
     }
 
     #[test]

@@ -3944,7 +3944,7 @@
   "Turn On Camera (once you're connected)": "カメラをオン（接続後）",
   "Turns off Community features like Server Insights and Server Discovery. Your channels and settings stay.": "サーバーインサイトやサーバー発見などのコミュニティ機能をオフにします。チャンネルと設定はそのまま残ります。",
   "Turns off announcement, tip and recommendation emails.": "お知らせ、ヒント、おすすめのメールをオフにします。",
-  "Turns off extras so Velora asks less of your PC: nothing animates, animated emoji stay still, stickers move only when you point at them, and Spotify links show a plain card until you press play. Your Discord settings stay as they are.": "Velora、付加機能をオフにします。何もアニメーションせず、アニメーション絵文字は静止し、ステッカーはポイントしたときだけ動き、Spotifyのリンクは再生を押すまで簡易カードで表示されます。Discordの設定はそのままです。",
+  "Turns off extras so Velora asks less of your PC: nothing animates but GIFs, animated emoji stay still, stickers move only when you point at them, and Spotify links show a plain card until you press play. Your Discord settings stay as they are.": "Velora、付加機能をオフにします。何もアニメーションせず、アニメーション絵文字は静止し、ステッカーはポイントしたときだけ動き、Spotifyのリンクは再生を押すまで簡易カードで表示されます。Discordの設定はそのままです。",
   "Type": "種別",
   "Type a name for your thread": "スレッドの名前を入力",
   "Type the first message in your thread": "スレッドの最初のメッセージを入力",

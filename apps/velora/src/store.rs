@@ -2,7 +2,7 @@
 //! permissions and typing indicators.
 
 use discord::model::{
-    channel_kind, permissions, Activity, Channel, DisplayNameStyle, Guild, Id, Message, Presence, Reaction, ReactionEmoji,
+    channel_kind, permissions, Activity, AvatarDecoration, Channel, Collectibles, DisplayNameStyle, Guild, Id, Message, Presence, Reaction, ReactionEmoji,
     Relationship, Role, User,
 };
 use discord::settings_proto::{CustomStatus, Folder};
@@ -192,6 +192,9 @@ pub enum ListItem {
         nick: Option<String>,
         roles: Vec<Id>,
         styles: Option<DisplayNameStyle>,
+        avatar: Option<String>,
+        decoration: Option<AvatarDecoration>,
+        collectibles: Option<Collectibles>,
         presence: Presence,
         /// When they started boosting the server (ISO 8601), if they do.
         boosting_since: Option<String>,
@@ -216,6 +219,25 @@ pub struct MemberInfo {
     pub roles: Vec<Id>,
     /// The display name style they set for this server.
     pub styles: Option<DisplayNameStyle>,
+    /// The picture, decoration and nameplate they set for this server.
+    pub avatar: Option<String>,
+    pub decoration: Option<AvatarDecoration>,
+    pub collectibles: Option<Collectibles>,
+}
+
+impl MemberInfo {
+    /// From a member object (`{user, nick, roles, avatar…}`).
+    fn of(m: &Value) -> Self {
+        MemberInfo { nick: m["nick"].as_str().map(String::from), roles: ids(&m["roles"]), styles: member_styles(m), avatar: m["avatar"].as_str().map(String::from), decoration: member_decoration(m), collectibles: member_collectibles(m) }
+    }
+}
+
+fn member_decoration(member: &Value) -> Option<AvatarDecoration> {
+    AvatarDecoration::deserialize(&member["avatar_decoration_data"]).ok()
+}
+
+fn member_collectibles(member: &Value) -> Option<Collectibles> {
+    Collectibles::deserialize(&member["collectibles"]).ok()
 }
 
 /// A member object's own display name style (`display_name_styles`).
@@ -238,6 +260,9 @@ fn parse_list_item(v: &Value) -> Option<ListItem> {
         nick: m["nick"].as_str().map(String::from),
         roles: ids(&m["roles"]),
         styles: member_styles(m),
+        avatar: m["avatar"].as_str().map(String::from),
+        decoration: member_decoration(m),
+        collectibles: member_collectibles(m),
         presence,
         boosting_since: m["premium_since"].as_str().map(String::from),
     })
@@ -246,7 +271,9 @@ fn parse_list_item(v: &Value) -> Option<ListItem> {
 /// A member list row's member, as the shared member cache keeps them.
 fn list_member(item: &Option<ListItem>) -> Option<(Id, MemberInfo)> {
     match item {
-        Some(ListItem::Member { user, nick, roles, styles, .. }) => Some((user.id, MemberInfo { nick: nick.clone(), roles: roles.clone(), styles: styles.clone() })),
+        Some(ListItem::Member { user, nick, roles, styles, avatar, decoration, collectibles, .. }) => {
+            Some((user.id, MemberInfo { nick: nick.clone(), roles: roles.clone(), styles: styles.clone(), avatar: avatar.clone(), decoration: decoration.clone(), collectibles: collectibles.clone() }))
+        }
         _ => None,
     }
 }
@@ -2630,13 +2657,13 @@ impl Store {
     pub fn remember_member(&mut self, guild: Id, m: &Value) {
         let Some(uid) = Id::from_value(&m["user"]["id"]).or_else(|| Id::from_value(&m["user_id"])) else { return };
         self.note_timeout(guild, uid, m);
-        self.members.insert((guild, uid), MemberInfo { nick: m["nick"].as_str().map(String::from), roles: ids(&m["roles"]), styles: member_styles(m) });
+        self.members.insert((guild, uid), MemberInfo::of(m));
     }
 
     /// A fetched profile's member of `guild`: the newest Velora has of them
     /// then (the gateway keeps it current from there).
     pub fn remember_profile_member(&mut self, guild: Id, user: Id, m: &discord::model::ProfileMember) {
-        self.members.insert((guild, user), MemberInfo { nick: m.nick.clone(), roles: m.roles.clone(), styles: m.display_name_styles.clone() });
+        self.members.insert((guild, user), MemberInfo { nick: m.nick.clone(), roles: m.roles.clone(), styles: m.display_name_styles.clone(), avatar: m.avatar.clone(), decoration: m.avatar_decoration_data.clone(), collectibles: m.collectibles.clone() });
     }
 
     /// Keep a member object's timeout. One that doesn't mention it changes
@@ -2726,7 +2753,7 @@ impl Store {
         if let Ok(m) = User::deserialize(&member["user"]) {
             if !m.username.is_empty() {
                 if let Some(g) = Id::from_value(&v["guild_id"]) {
-                    let info = MemberInfo { nick: member["nick"].as_str().map(str::to_string), roles: ids(&member["roles"]), styles: member_styles(member) };
+                    let info = MemberInfo::of(member);
                     self.members.insert((g, m.id), info);
                 }
                 self.users.insert(m.id, m);

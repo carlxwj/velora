@@ -509,7 +509,7 @@ fn quest_tile(ui: &mut Ui, t: &Theme, q: &Quest, w: f32, nitro: bool, now: chron
     let hero = Rect::from_min_size(rect.min, vec2(w, 140.0));
     let top_round = egui::Rounding { nw: 10.0, ne: 10.0, sw: 0.0, se: 0.0 };
     if let Some(url) = q.hero_url() {
-        super::paint_cover(ui, hero, &url, top_round);
+        super::paint_cover(ui, hero, &super::fitted(ui, &url, hero.size()), top_round);
     } else {
         ui.painter().rect_filled(hero, top_round, t.bg_tertiary);
     }
@@ -524,7 +524,7 @@ fn quest_tile(ui: &mut Ui, t: &Theme, q: &Quest, w: f32, nitro: bool, now: chron
     ui.painter().add(egui::Shape::mesh(mesh));
     if let Some(logo) = q.logo_url() {
         let lr = Rect::from_min_size(pos2(hero.left() + 14.0, hero.bottom() - 70.0), vec2(w * 0.4, 44.0));
-        egui::Image::new(logo).maintain_aspect_ratio(true).fit_to_exact_size(lr.size()).paint_at(ui, lr);
+        egui::Image::new(super::fitted(ui, &logo, lr.size())).maintain_aspect_ratio(true).fit_to_exact_size(lr.size()).paint_at(ui, lr);
     }
     let small = FontId::proportional(12.0);
     let publisher = &q.config.messages.game_publisher;
