@@ -12,8 +12,8 @@
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
     New,
-    #[allow(dead_code)] // (Not every release has one.)
     Improved,
+    #[allow(dead_code)] // (Not every release has one.)
     Fixed,
 }
 
@@ -32,23 +32,21 @@ pub struct ReleaseNotes {
 }
 
 pub const NOTES: ReleaseNotes = ReleaseNotes {
-    version: "1.0.0",
-    date: (2026, 12, 26),
+    version: "1.1.0",
+    date: (2026, 12, 27),
     sections: &[
         Section {
             kind: Kind::New,
             changes: &[
-                ("A name and a look of its own.", "New logo, icons and colours. Velora no longer ships anything drawn by Discord."),
-                ("Liquid Glass.", "A see-through theme with rounded glass panels. Pick it in Settings → Appearance."),
-                ("A music player with your covers.", "Spotify, Deezer and Apple Music, at the bottom of the sidebar."),
-                ("Activities in calls.", "Start one or join a friend's from the call itself."),
-                ("Your profile, edited in place.", "Board, activity and wishlist, with a live preview."),
+                ("Report a server, a message or a profile.", "Discord's own questions, answered inside Velora."),
+                ("A fuller shop.", "Colours to choose from, your wishlist, and a menu to copy or open a product's link."),
+                ("Family Center.", "Settings → Account shows the accounts linked to yours."),
             ],
         },
         Section {
-            kind: Kind::Fixed,
+            kind: Kind::Improved,
             changes: &[
-                ("Sharper, smoother screen sharing.", "The preview runs at 60 fps, and leaving full screen no longer freezes the window."),
+                ("Pictures load much faster.", "What's on your screen comes first, in files several times smaller."),
             ],
         },
     ],

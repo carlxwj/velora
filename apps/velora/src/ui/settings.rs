@@ -422,6 +422,31 @@ fn locked_row(ui: &mut Ui, t: &Theme, title: &str, desc: &str, why: Locked) {
     });
 }
 
+/// An account linked to yours in the Family Centre, and how.
+struct FamilyLink {
+    user: discord::model::User,
+    what: &'static str,
+}
+
+/// The links that count: connected ones and requests still waiting.
+fn family_links(v: &Value) -> Vec<FamilyLink> {
+    let users: Vec<discord::model::User> = v["users"].as_array().into_iter().flatten().filter_map(|u| serde_json::from_value(u.clone()).ok()).collect();
+    let links = v["linked_users"].as_array().into_iter().flatten();
+    links
+        .filter_map(|l| {
+            let id = Id::from_value(&l["user_id"])?;
+            // (`link_type` 1: you're the teen, so they're your parent.)
+            let what = match (l["link_status"].as_u64()?, l["link_type"].as_u64()?) {
+                (2, 1) => "Connected as your parent or guardian",
+                (2, _) => "Connected as your teen",
+                (1, _) => "Request waiting for an answer on discord.com",
+                _ => return None,
+            };
+            Some(FamilyLink { user: users.iter().find(|u| u.id == id)?.clone(), what })
+        })
+        .collect()
+}
+
 fn web(ui: &mut Ui, t: &Theme, title: &str, desc: &str) {
     locked_row(ui, t, title, desc, Locked::Web);
 }
@@ -1403,6 +1428,7 @@ impl Velora {
         self.standing_row(ui, t);
 
         section(ui, t, 3, "Family Centre");
+        self.family_rows(ui, t);
         if button_row(ui, t, "Set up Family Centre", "Connect with a parent or guardian so they can stay in the loop. Your messages stay private and you'll always see exactly what they see.", "Open on discord.com", ButtonKind::Secondary) {
             self.open_discord(ui, "set up Family Centre");
         }
@@ -1795,6 +1821,28 @@ impl Velora {
             let (grant, revoke) = if v { (vec![key], vec![]) } else { (vec![], vec![key]) };
             self.api("us:consent-post", reqwest::Method::POST, "/users/@me/consent", Some(json!({ "grant": grant, "revoke": revoke })));
         }
+    }
+
+    /// The accounts linked to yours in the Family Centre (`GET
+    /// /family-center/@me`). Read-only: linking and unlinking stay on discord.com.
+    fn family_rows(&mut self, ui: &mut Ui, t: &Theme) {
+        self.api_get_once("us:family", "/family-center/@me");
+        let linked = match self.api_results.get("us:family") {
+            Some(Ok(v)) => family_links(v),
+            // (The button below still opens discord.com.)
+            _ => return,
+        };
+        for link in linked {
+            let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 56.0), Sense::hover());
+            let av = Rect::from_center_size(pos2(rect.left() + 20.0, rect.center().y), vec2(40.0, 40.0));
+            paint_avatar(ui, av, Some(link.user.avatar_or_default(80)), link.user.display_name());
+            let x = av.right() + 12.0;
+            let clip = ui.painter().with_clip_rect(rect);
+            clip.text(pos2(x, rect.center().y - 10.0), Align2::LEFT_CENTER, crate::streamer::name(&link.user), crate::style::medium(16.0), t.header_primary);
+            clip.text(pos2(x, rect.center().y + 11.0), Align2::LEFT_CENTER, crate::i18n::tr(link.what), FontId::proportional(14.0), t.text_muted);
+            ui.add_space(4.0);
+        }
+        ui.add_space(8.0);
     }
 
     fn data_privacy_tab(&mut self, ui: &mut Ui, t: &Theme) {

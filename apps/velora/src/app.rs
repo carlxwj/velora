@@ -592,6 +592,8 @@ pub struct Velora {
     pub channel_list_menu: Option<(Id, egui::Pos2, u64)>,
     /// A dialog opened from a server menu (Notification Settings, Privacy…).
     pub guild_dialog: Option<crate::ui::guild_menu::GuildDialog>,
+    /// A report to Discord being filled in.
+    pub report: Option<crate::ui::report::Report>,
     /// Folder Settings (a server folder's name and colour), while open.
     pub folder_dialog: Option<crate::ui::guild_menu::FolderDialog>,
     /// A dialog from the server menu / channel gear.
@@ -1152,6 +1154,7 @@ impl Velora {
             channel_menu: None,
             channel_list_menu: None,
             guild_dialog: None,
+            report: None,
             folder_dialog: None,
             server_dialog: None,
             add_server: None,
@@ -2385,7 +2388,13 @@ impl Velora {
             },
             // (Couldn't be read again: the one there stays.)
             Event::Shop(Err(_)) if matches!(self.shop, Some(Ok(_))) => {}
-            Event::Shop(result) => self.shop = Some(result),
+            Event::Shop(result) => {
+                if let Ok(s) = &result {
+                    let products = || s.categories.iter().flat_map(|c| &c.products);
+                    log::info!("shop: {} products, {} in several colours", products().count(), products().filter(|p| !p.variants.is_empty()).count());
+                }
+                self.shop = Some(result);
+            }
             Event::Voice(gen, e) => self.on_voice_event(gen, e),
             Event::Camera(result) => self.on_camera(result),
             Event::CameraFeeds(feeds) => self.camera.set_feeds(feeds, &self.voice_ui.prefs.disabled_videos),
@@ -3515,7 +3524,7 @@ impl Velora {
                     return;
                 }
                 let found = channel.and_then(|c| {
-                    g.1.iter().copied().find(|id| self.store.channels.get(id).is_some_and(|ch| (ch.kind == 0 || discord::model::channel_kind::is_forum(ch.kind) || discord::model::channel_kind::is_voice(ch.kind)) && ch.name.as_deref().is_some_and(|n| n.to_lowercase().contains(c))))
+                    g.1.iter().copied().find(|id| self.store.channels.get(id).is_some_and(|ch| (matches!(ch.kind, 0 | 5) || discord::model::channel_kind::is_forum(ch.kind) || discord::model::channel_kind::is_voice(ch.kind)) && ch.name.as_deref().is_some_and(|n| n.to_lowercase().contains(c))))
                 });
                 if let Some(id) = found {
                     self.select_channel(Some(id));
@@ -3659,6 +3668,13 @@ impl Velora {
                 });
                 if let Some(g) = pick {
                     self.open_tag_adopt(g);
+                }
+                return;
+            }
+            // Reporting the first server.
+            "report" => {
+                if let Some(g) = self.store.guild_order.first().copied() {
+                    self.open_report(crate::ui::report::Target::Guild(g));
                 }
                 return;
             }

@@ -13,6 +13,7 @@ pub mod applications;
 mod connections;
 mod embeds;
 pub mod reactions;
+pub mod report;
 mod expression;
 pub mod forum;
 mod forward_source;
@@ -747,6 +748,7 @@ impl Velora {
         self.context_menu_ui(ctx);
         self.moderation_ui(ctx);
         self.guild_dialog_ui(ctx);
+        self.report_ui(ctx);
         self.profile_save_answers();
         self.dm_menu_ui(ctx);
         self.group_admin_ui(ctx);

@@ -1740,7 +1740,7 @@ pub async fn run(mut rx: UnboundedReceiver<Command>, em: Emitter) {
             Command::FetchQuests | Command::EnrollQuest { .. } => {
                 em.emit(Event::Quests(Err("Quests come from Discord, so they need a real account (this is the demo).".into())));
             }
-            Command::FetchShop => em.emit(Event::Shop(Err("The Shop comes from Discord, so it needs a real account (this is the demo).".into()))),
+            Command::FetchShop => em.emit(Event::Shop(serde_json::from_value(shop()).map_err(|e| e.to_string()))),
             // (No call audio in the demo: the sound stops here, decoded.)
             Command::VoiceMicSound { sound, .. } => log::info!("demo: a soundboard sound for the mic arrived ({} samples, {} ms)", sound.len(), sound.len() / 48),
             Command::VoiceMicApp { app, .. } => log::info!("demo: live application audio for the mic asked for {app:?}"),
@@ -1783,6 +1783,13 @@ pub async fn run(mut rx: UnboundedReceiver<Command>, em: Emitter) {
                     state.remember(&v);
                     dispatch(&em, "MESSAGE_CREATE", v);
                 });
+            }
+            Command::Api { tag, path, .. } if path == "/reporting/menu/guild" => em.emit(Event::Api { tag, result: Ok(report_menu()) }),
+            Command::Api { tag, path, .. } if path == "/reporting/guild" => em.emit(Event::Api { tag, result: Ok(json!({ "report_id": "1" })) }),
+            Command::Api { tag, path, .. } if path == "/family-center/@me" => {
+                let users = json!([{ "id": "501", "username": "ferris_mum", "global_name": "Ferris's mum" }, { "id": "502", "username": "ferris_dad", "global_name": "Ferris's dad" }]);
+                let linked = json!([{ "user_id": "501", "link_status": 2, "link_type": 1 }, { "user_id": "502", "link_status": 1, "link_type": 1 }]);
+                em.emit(Event::Api { tag, result: Ok(json!({ "linked_users": linked, "users": users })) });
             }
             // Your own profile, as its editor's tabs ask for it.
             Command::Api { tag, path, .. } if path == format!("/users/{ME}/profile") => em.emit(Event::Api { tag, result: Ok(profile(ME, None)) }),
@@ -2165,3 +2172,26 @@ const DEMO_NOTES: &str = "# Parser notes
 
 Next: `match` arms and *nicer* messages.
 ";
+/// A small Shop: a product in one colour, one in three, one for Orbs.
+fn shop() -> Value {
+    let price = |amount: u32, currency: &str, exponent: u32| json!({ "0": { "country_prices": { "country_code": "FR", "prices": [{ "amount": amount, "currency": currency, "exponent": exponent }] } } });
+    let item = |sku: &str| json!([{ "type": 0, "sku_id": sku, "asset": "a_fed43ab12698df65902ba06727e20c0e" }]);
+    let colour = |sku: &str, label: &str, hex: &str| json!({ "sku_id": sku, "name": format!("Crab Crown ({label})"), "type": 0, "items": item(sku), "prices": price(599, "eur", 2), "variant_label": label, "variant_value": hex });
+    json!({ "categories": [{ "sku_id": "890", "name": "Crab Rave", "products": [
+        { "sku_id": "902", "name": "Borrowed Halo", "summary": "It has to be given back.", "type": 0, "items": item("902"), "prices": price(499, "eur", 2) },
+        { "sku_id": "910", "name": "Crab Crown", "type": 2000, "items": [], "variants": [colour("901", "Red", "#E0483E"), colour("911", "Blue", "#3E7BE0"), colour("912", "Gold", "#E0B23E")] },
+        { "sku_id": "903", "name": "Clippy's Paper Hat", "type": 0, "items": item("903"), "prices": price(4100, "discord_orb", 0) },
+    ] }] })
+}
+
+/// Discord's report questions for a server, shortened.
+fn report_menu() -> Value {
+    json!({ "name": "guild", "version": "1.0", "variant": "1", "root_node_id": 1, "success_node_id": 5, "nodes": {
+        "1": { "id": 1, "header": "What's going on in this server?", "children": [["Spam or scams", 2], ["Something else", 3]], "elements": [] },
+        "2": { "id": 2, "header": "What kind of spam?", "is_multi_select_required": true, "elements": [{ "name": "spam", "type": "checkbox", "should_submit_data": true, "data": [["ads", "Unwanted advertising"], ["scam", "It tries to steal money or accounts, with a long explanation that has to wrap"]] }], "button": { "type": "next", "target": 4 } },
+        "3": { "id": 3, "header": "Tell us more", "elements": [{ "name": "why", "type": "free_text", "should_submit_data": true, "data": { "title": "What happened?", "rows": 4, "character_limit": 300 } }], "button": { "type": "next", "target": 4 } },
+        "4": { "id": 4, "header": "Ready to send?", "report_type": 1, "elements": [{ "name": "text", "type": "text", "data": { "header": "Before you send", "body": "Only report what breaks the [rules](https://discord.com/guidelines)." } }], "button": { "type": "submit" } },
+        "5": { "id": 5, "header": "Thanks for your report", "elements": [{ "name": "leave", "type": "leave_guild", "data": {} }], "button": { "type": "done" } },
+    } })
+}
+

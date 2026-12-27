@@ -107,6 +107,7 @@ impl Velora {
                         // A server you only preview: Discord's GuildHeaderPopout
                         // offers Leave Server alone there (and the ID).
                         if lurking {
+                            pick(row(ui, icon::SHIELD, "Report Server", true, None), GuildAct::Report);
                             pick(row(ui, icon::LEAVE, "Leave Server", true, None), GuildAct::Leave);
                             if dev {
                                 sep(ui);
@@ -166,6 +167,7 @@ impl Velora {
                             pick(row(ui, icon::SHIELD, "Report Raid", true, None), GuildAct::ReportRaid);
                         }
                         if !owner {
+                            pick(row(ui, icon::SHIELD, "Report Server", true, None), GuildAct::Report);
                             pick(row(ui, icon::LEAVE, "Leave Server", true, None), GuildAct::Leave);
                         }
                         // (Copy Server ID only with Developer Mode, as on Discord.)

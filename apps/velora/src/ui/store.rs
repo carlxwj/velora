@@ -5,6 +5,7 @@
 use super::button::{icon_button, Button, Look, Size};
 use super::nitro::{self, Gate};
 use super::paint_avatar;
+use super::profile::my_profile::corner_button;
 use crate::app::Velora;
 use crate::backend::Command;
 use crate::features::StorePage;
@@ -115,6 +116,10 @@ pub(super) enum StoreAction {
     Retry(StorePage),
     /// Play a video quest in Velora.
     Watch(discord::Id),
+    /// Put a product on your wishlist, or take it off.
+    Wish(discord::Id, bool),
+    /// Open a product's "More" menu there.
+    More(discord::Id, egui::Pos2),
 }
 
 impl Velora {
@@ -123,6 +128,9 @@ impl Velora {
             Some(StoreAction::Open(url)) => self.ctx.open_url(egui::OpenUrl::new_tab(url)),
             Some(StoreAction::Enroll(quest, sealed)) => self.backend.send(Command::EnrollQuest { quest, sealed }),
             Some(StoreAction::Watch(id)) => self.watch_quest(id),
+            Some(StoreAction::Wish(sku, on)) => self.wish(sku, on),
+            // (The Shop's own: see `shop_ui`.)
+            Some(StoreAction::More(..)) => {}
             Some(StoreAction::Page(p)) => self.open_store_page(p),
             Some(StoreAction::ClaimedTab(on)) => self.quests_claimed_tab = on,
             Some(StoreAction::Retry(StorePage::Nitro)) => self.retry_nitro(),
@@ -479,6 +487,7 @@ impl Velora {
 
         let me = self.store.me.clone().unwrap_or_default();
         let nitro = self.has_nitro();
+        let wished = self.wished();
         // Discord's column: four 252 px cards and their gaps, centred.
         let side = ((ui.available_width() - 1080.0) / 2.0).max(24.0);
         CentralPanel::default().frame(Frame::none().fill(t.bg_primary).inner_margin(Margin::symmetric(side, 0.0))).show_inside(ui, |ui| {
@@ -505,7 +514,7 @@ impl Velora {
                         let none = crate::i18n::trf("No results for “{query}”", &[("query", &view.search.trim())]);
                         ui.label(RichText::new(none).size(15.0).color(t.text_muted));
                     }
-                    action = product_grid(ui, &t, &found, w, &me, nitro).or(action.take());
+                    action = product_grid(ui, &t, &found, w, &me, nitro, wished.as_ref()).or(action.take());
                     return;
                 }
                 match view.tab {
@@ -530,7 +539,7 @@ impl Velora {
                             ui.add_space(16.0);
                             let (cols, _) = shop_cols(w);
                             let first: Vec<&ShopProduct> = cat.products.iter().take(cols).collect();
-                            action = product_grid(ui, &t, &first, w, &me, nitro).or(action.take());
+                            action = product_grid(ui, &t, &first, w, &me, nitro, wished.as_ref()).or(action.take());
                             ui.add_space(32.0);
                         }
                         ui.vertical_centered(|ui| {
@@ -548,13 +557,13 @@ impl Velora {
                         let grid_w = (w - filters_w - 24.0).max(200.0);
                         let any_kind = view.kinds.iter().any(|k| *k);
                         let shown: Vec<&ShopProduct> = everything()
-                            .filter(|p| !any_kind || ITEM_TYPES.iter().zip(view.kinds).any(|((k, _), on)| on && p.kind == *k))
-                            .filter(|p| !view.orbs_only || orb_price(p).is_some())
+                            .filter(|p| !any_kind || ITEM_TYPES.iter().zip(view.kinds).any(|((k, _), on)| on && p.shown(0).kind == *k))
+                            .filter(|p| !view.orbs_only || orb_price(p.shown(0)).is_some())
                             .collect();
                         ui.horizontal_top(|ui| {
                             ui.vertical(|ui| {
                                 ui.set_width(grid_w);
-                                action = product_grid(ui, &t, &shown, grid_w, &me, nitro).or(action.take());
+                                action = product_grid(ui, &t, &shown, grid_w, &me, nitro, wished.as_ref()).or(action.take());
                             });
                             ui.add_space(24.0);
                             ui.vertical(|ui| {
@@ -583,11 +592,11 @@ impl Velora {
                             action = Some(StoreAction::Page(StorePage::Quests));
                         }
                         paint_orb(ui, pos2(hero.right() - 110.0, hero.center().y), 86.0);
-                        let for_orbs: Vec<&ShopProduct> = everything().filter(|p| orb_price(p).is_some()).collect();
+                        let for_orbs: Vec<&ShopProduct> = everything().filter(|p| orb_price(p.shown(0)).is_some()).collect();
                         if for_orbs.is_empty() {
                             ui.label(RichText::new(crate::i18n::tr("Nothing in the Shop takes Orbs right now.")).size(15.0).color(t.text_muted));
                         }
-                        action = product_grid(ui, &t, &for_orbs, w, &me, nitro).or(action.take());
+                        action = product_grid(ui, &t, &for_orbs, w, &me, nitro, wished.as_ref()).or(action.take());
                     }
                     // A collection: "Shop All / name", its banner, all of it.
                     _ => {
@@ -602,12 +611,36 @@ impl Velora {
                         collection_banner(ui, &t, cat, w);
                         ui.add_space(24.0);
                         let list: Vec<&ShopProduct> = cat.products.iter().collect();
-                        action = product_grid(ui, &t, &list, w, &me, nitro).or(action.take());
+                        action = product_grid(ui, &t, &list, w, &me, nitro, wished.as_ref()).or(action.take());
                     }
                 }
                 ui.add_space(32.0);
             });
         });
+        if let Some(StoreAction::More(sku, at)) = action {
+            view.more = Some((sku, at, ui.ctx().cumulative_pass_nr()));
+        }
+        if let Some((sku, at, opened)) = view.more {
+            use super::guild_menu::{draw_menu, item, Row};
+            let on = wished.as_ref().map(|w| w.contains(&sku));
+            let mut rows = vec![item(None, "Copy Link", 0u8), item(None, "Open on discord.com", 1)];
+            if let Some(on) = on {
+                rows.push(Row::Sep);
+                rows.push(item(None, if on { "Remove from Wishlist" } else { "Add to Wishlist" }, 2));
+            }
+            let (mut picked, mut rects) = (None, Vec::new());
+            draw_menu(ui.ctx(), &t, egui::Id::new("shop_more"), at, &rows, 0, &mut picked, &mut rects);
+            let outside = ui.ctx().cumulative_pass_nr() > opened + 1 && ui.input(|i| i.pointer.any_pressed() && i.pointer.interact_pos().is_some_and(|p| !rects.iter().any(|r: &Rect| r.contains(p))));
+            if picked.is_some() || outside || ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+                view.more = None;
+            }
+            match picked {
+                Some(0) => ui.ctx().copy_text(product_url(sku)),
+                Some(1) => action = Some(StoreAction::Open(product_url(sku))),
+                Some(_) => action = Some(StoreAction::Wish(sku, on != Some(true))),
+                None => {}
+            }
+        }
         ui.data_mut(|d| d.insert_temp(view_id, view));
         self.apply_store_action(action);
     }
@@ -904,6 +937,17 @@ struct ShopView {
     search: String,
     kinds: [bool; 5],
     orbs_only: bool,
+    /// The "More" menu: its product, where, and the pass it opened.
+    more: Option<(discord::Id, egui::Pos2, u64)>,
+}
+
+fn product_url(sku: discord::Id) -> String {
+    format!("https://discord.com/shop#itemSkuId={sku}")
+}
+
+/// The colour picked on a product's card.
+fn variant_id(sku: discord::Id) -> egui::Id {
+    egui::Id::new(("shop_variant", sku))
 }
 
 /// A product's price in Orbs, if Orbs buy it.
@@ -931,16 +975,32 @@ fn shop_heading(ui: &mut Ui, t: &Theme, text: &str) {
     ui.add_space(16.0);
 }
 
-/// The products as Discord's cards, a row at a time.
-fn product_grid(ui: &mut Ui, t: &Theme, list: &[&ShopProduct], w: f32, me: &discord::model::User, nitro: bool) -> Option<StoreAction> {
+/// The products as Discord's cards, a row at a time; under the pointer, each
+/// has its heart (once your wishlist is known) and its "More" menu.
+fn product_grid(ui: &mut Ui, t: &Theme, list: &[&ShopProduct], w: f32, me: &discord::model::User, nitro: bool, wished: Option<&std::collections::HashSet<discord::Id>>) -> Option<StoreAction> {
     let (cols, card_w) = shop_cols(w);
     let mut out = None;
     for row in list.chunks(cols) {
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 24.0;
             for p in row {
-                if let Some(a) = product_card(ui, t, p, card_w, me, nitro) {
-                    out = Some(a);
+                let card = ui.scope(|ui| product_card(ui, t, p, card_w, me, nitro));
+                out = card.inner.or(out.take());
+                let r = card.response.rect;
+                let sku = p.shown(ui.data(|d| d.get_temp(variant_id(p.sku_id))).unwrap_or(0)).sku_id;
+                let on = wished.is_some_and(|w| w.contains(&sku));
+                let hovered = ui.rect_contains_pointer(r);
+                if wished.is_some() && (hovered || on) {
+                    let (glyph, tip) = if on { (icon::STAR, "Remove from Wishlist") } else { (icon::STAR_OUTLINE, "Add to Wishlist") };
+                    if corner_button(ui, t, r, egui::Id::new(("shop_wish", p.sku_id)), glyph, crate::i18n::tr(tip)) {
+                        out = Some(StoreAction::Wish(sku, !on));
+                    }
+                }
+                if hovered {
+                    let left = r.translate(vec2(if wished.is_some() { -32.0 } else { 0.0 }, 0.0));
+                    if corner_button(ui, t, left, egui::Id::new(("shop_more_button", p.sku_id)), icon::MORE, crate::i18n::tr("More")) {
+                        out = Some(StoreAction::More(sku, pos2(left.right() - 36.0, r.top() + 40.0)));
+                    }
                 }
             }
         });
@@ -985,7 +1045,11 @@ pub(super) fn product_card(ui: &mut Ui, t: &Theme, p: &ShopProduct, w: f32, me: 
     if !ui.is_rect_visible(rect) {
         return None;
     }
-    let hovered = resp.hovered();
+    // The same item in several colours: the picked one is on show.
+    let group = p;
+    let picked = ui.data(|d| d.get_temp(variant_id(group.sku_id))).unwrap_or(0usize);
+    let p = group.shown(picked);
+    let hovered = ui.rect_contains_pointer(rect);
     ui.painter().rect(rect, 8.0, if hovered { t.bg_secondary_alt } else { t.bg_secondary }, Stroke::new(1.0_f32, if hovered { overlay(0.24) } else { overlay(0.1) }));
     let art = Rect::from_min_max(rect.min + vec2(12.0, 12.0), pos2(rect.right() - 12.0, rect.bottom() - 72.0));
     match p.preview() {
@@ -1009,6 +1073,22 @@ pub(super) fn product_card(ui: &mut Ui, t: &Theme, p: &ShopProduct, w: f32, me: 
         }
         None => {
             ui.painter().text(art.center(), Align2::CENTER_CENTER, icon::SHOP, icon_font(28.0), t.interactive_muted);
+        }
+    }
+    // (As many colours as fit, like Discord's row of dots.)
+    let fit = ((art.width() / 22.0) as usize).max(1);
+    for (i, v) in group.variants.iter().take(fit).enumerate() {
+        let c = pos2(art.left() + 9.0 + 22.0 * i as f32, art.bottom() - 14.0);
+        let dot = ui.interact(Rect::from_center_size(c, vec2(22.0, 22.0)), egui::Id::new(("shop_colour", group.sku_id, i)), Sense::click());
+        let [r, g, b] = v.swatch().unwrap_or([128; 3]);
+        ui.painter().circle(c, 7.0, Color32::from_rgb(r, g, b), Stroke::new(1.0_f32, overlay(0.3)));
+        if i == picked.min(group.variants.len() - 1) {
+            ui.painter().circle_stroke(c, 9.5, Stroke::new(2.0_f32, t.header_primary));
+        }
+        let name = v.variant_label.as_deref().unwrap_or(&v.name);
+        super::a11y(&dot, egui::WidgetType::RadioButton, name);
+        if dot.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(name).clicked() {
+            ui.data_mut(|d| d.insert_temp(variant_id(group.sku_id), i));
         }
     }
     let orbs = orb_price(p);
@@ -1060,9 +1140,9 @@ pub(super) fn product_card(ui: &mut Ui, t: &Theme, p: &ShopProduct, w: f32, me: 
             clip.text(pos2(price.right() + 6.0, y), Align2::LEFT_CENTER, format!("(-{off}%)"), bold_font(15.0), Color32::from_rgb(0x23, 0xa5, 0x5a));
         }
     }
-    let tip = p.summary.trim();
-    let resp = if tip.is_empty() { resp } else { resp.on_hover_text(tip) };
-    resp.clicked().then(|| StoreAction::Open(format!("https://discord.com/shop#itemSkuId={}", p.sku_id)))
+    let tip = p.about();
+    let resp = if tip.is_empty() { resp } else { resp.on_hover_text(&tip) };
+    resp.clicked().then(|| StoreAction::Open(product_url(p.sku_id)))
 }
 
 #[cfg(test)]

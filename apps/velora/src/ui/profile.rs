@@ -2871,6 +2871,7 @@ impl Velora {
             Invite(Id),
             Ignore(bool),
             Block(bool),
+            Report,
             Copy(String),
         }
         let mut pick = None;
@@ -2878,7 +2879,7 @@ impl Velora {
         let mut plain_hovered = false;
         let area = egui::Area::new(egui::Id::new("profile_more_menu")).order(Order::Foreground).fixed_pos(pos).constrain(true).show(ctx, |ui| {
             super::ctx_menu_frame(&t).show(ui, |ui| {
-                ui.set_width(152.0);
+                ui.set_width(super::menu_fit(ctx, 152.0, 16.0, &["Report User Profile"]));
                 ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
                 let mut row = |ui: &mut Ui, label: &str, danger: bool, opens: Option<MoreSub>| -> bool {
                     // (A row stays lit while its submenu is open.)
@@ -2915,6 +2916,9 @@ impl Velora {
                     }
                     if row(ui, if blocked { "Unblock" } else { "Block" }, true, None) {
                         pick = Some(Pick::Block(!blocked));
+                    }
+                    if row(ui, "Report User Profile", true, None) {
+                        pick = Some(Pick::Report);
                     }
                 }
                 super::ctx_separator(ui, &t);
@@ -2990,6 +2994,11 @@ impl Velora {
             Some(Pick::Ignore(on)) => self.backend.send(crate::backend::Command::Ignore { user: user.id, on }),
             Some(Pick::Invite(server)) => self.invite_from_profile(user.id, server),
             Some(Pick::Block(on)) => self.set_blocked(user.id, on),
+            Some(Pick::Report) => {
+                self.profile = None;
+                self.full_profile = None;
+                self.open_report(crate::ui::report::Target::User(user.id));
+            }
             // (Copied without a toast, as on Discord.)
             Some(Pick::Copy(text)) => ctx.copy_text(text),
             None => {}

@@ -25,6 +25,13 @@ const BYTES_BUDGET: usize = 48 * 1024 * 1024;
 /// dropped from memory and re-read from disk if it's ever needed again.
 /// (30 s: a channel's worth of pictures and clips is ~40 MB of files.)
 const BYTES_TTL: Duration = Duration::from_secs(30);
+/// One that isn't on disk (see [`keep_on_disk`]) stays this long if it's
+/// small: going back to a channel shows its pictures at once.
+const PRIVATE_BYTES_TTL: Duration = Duration::from_secs(900);
+const SMALL_FILE: usize = 256 * 1024;
+/// A picture waiting for its download that nobody asked for in this long has
+/// left the screen.
+const OFF_SCREEN_AFTER: Duration = Duration::from_millis(300);
 /// Textures not drawn for this long are freed.
 const TEXTURE_TTL: Duration = Duration::from_secs(45);
 const EMOJI_TTL: Duration = Duration::from_secs(600);
@@ -35,7 +42,8 @@ fn is_emoji(uri: &str) -> bool {
 }
 
 enum Entry {
-    Pending,
+    /// Queued or downloading; when it was last asked for.
+    Pending(Instant),
     Ready(Arc<[u8]>, Option<String>, Instant),
     Failed(String, Instant),
 }
@@ -601,10 +609,15 @@ impl NetImages {
             return;
         }
         *last = Instant::now();
-        cache.retain(|_, e| match e {
-            Entry::Ready(_, _, used) => used.elapsed() < BYTES_TTL,
-            _ => true,
-        });
+        cache.retain(|url, e| still_kept(url, e));
+    }
+}
+
+/// Is a downloaded file still worth its memory?
+fn still_kept(url: &str, e: &Entry) -> bool {
+    match e {
+        Entry::Ready(b, _, used) => used.elapsed() < if b.len() <= SMALL_FILE && !keep_on_disk(url) { PRIVATE_BYTES_TTL } else { BYTES_TTL },
+        _ => true,
     }
 }
 
@@ -719,7 +732,7 @@ pub fn fetch_uncached(url: &str, deadline: Instant, cancelled: &dyn Fn() -> bool
     while let Some(files) = FILES.get() {
         let loading = match files.lock().ok()?.get(url) {
             Some(Entry::Ready(bytes, _, _)) => return Some(bytes.clone()),
-            Some(Entry::Pending) => true,
+            Some(Entry::Pending(_)) => true,
             // (It failed a moment ago: not asked for again so soon.)
             Some(Entry::Failed(_, at)) if at.elapsed() < RETRY_AFTER => return None,
             Some(Entry::Failed(..)) | None => false,
@@ -953,16 +966,20 @@ impl BytesLoader for NetImages {
                 *used = Instant::now();
                 return Ok(BytesPoll::Ready { size: None, bytes: Bytes::Shared(bytes.clone()), mime: mime.clone() });
             }
-            Some(Entry::Pending) => return Ok(BytesPoll::Pending { size: None }),
+            Some(Entry::Pending(asked)) => {
+                *asked = Instant::now();
+                return Ok(BytesPoll::Pending { size: None });
+            }
             Some(Entry::Failed(e, at)) if at.elapsed() < RETRY_AFTER => return Err(LoadError::Loading(e.clone())),
             _ => {}
         }
-        cache.insert(uri.to_string(), Entry::Pending);
+        cache.insert(uri.to_string(), Entry::Pending(Instant::now()));
         drop(cache);
 
         let (client, permits, cache, ctx, url) =
             (self.client.clone(), self.permits.clone(), self.cache.clone(), ctx.clone(), uri.to_string());
         let disk = self.disk.clone();
+        let queued = Instant::now();
         self.runtime.spawn(async move {
             // On disk from an earlier run? Then no download at all.
             let file = disk.as_ref().filter(|_| keep_on_disk(&url)).map(|d| d.join(disk_name(&url)));
@@ -970,7 +987,7 @@ impl BytesLoader for NetImages {
                 let read = tokio::task::spawn_blocking(move || read_file(&f)).await.ok().flatten();
                 if let Some(bytes) = read.filter(|b| !b.is_empty()) {
                     if let Ok(mut c) = cache.lock() {
-                        if matches!(c.get(&url), Some(Entry::Pending)) {
+                        if matches!(c.get(&url), Some(Entry::Pending(_))) {
                             c.insert(url, Entry::Ready(bytes, None, Instant::now()));
                         }
                     }
@@ -980,8 +997,20 @@ impl BytesLoader for NetImages {
             }
             let _permit = permits.acquire_owned().await;
             // Forgotten while it waited its turn (its popout closed, the
-            // memory flush): nothing to fetch it for.
-            if !cache.lock().is_ok_and(|c| matches!(c.get(&url), Some(Entry::Pending))) {
+            // memory flush): nothing to fetch it for. Nor when it left the
+            // screen meanwhile: a channel opening asks once for some fifty
+            // pictures, oldest first, and the ones in view came last.
+            let wanted = cache.lock().is_ok_and(|mut c| match c.get(&url) {
+                Some(Entry::Pending(asked)) if asked.elapsed() < OFF_SCREEN_AFTER => true,
+                Some(Entry::Pending(_)) => {
+                    c.remove(&url);
+                    // (One in view asks again on the next frame.)
+                    ctx.request_repaint();
+                    false
+                }
+                _ => false,
+            });
+            if !wanted {
                 return;
             }
             let sent = std::time::Instant::now();
@@ -1009,6 +1038,7 @@ impl BytesLoader for NetImages {
             }
             let entry = match result {
                 Ok((bytes, mime)) => {
+                    log::debug!("image: queued {} ms, fetched in {} ms, {} KB ({})", (sent - queued).as_millis(), sent.elapsed().as_millis(), bytes.len() / 1024, log_url(&url));
                     if bytes.len() >= 4 * 1024 * 1024 {
                         log::info!("images: a {:.1} MB file ({})", bytes.len() as f64 / 1048576.0, log_url(&url));
                     }
@@ -1040,7 +1070,7 @@ impl BytesLoader for NetImages {
             };
             if let Ok(mut c) = cache.lock() {
                 // Only store if nobody called forget() in the meantime.
-                if matches!(c.get(&url), Some(Entry::Pending)) {
+                if matches!(c.get(&url), Some(Entry::Pending(_))) {
                     c.insert(url.clone(), entry);
                 }
                 // Keep within budget: drop the least recently used files, but
@@ -1153,6 +1183,17 @@ mod tests {
         let runtime = tokio::runtime::Builder::new_multi_thread().worker_threads(1).enable_all().build().unwrap();
         let fetcher = super::Fetcher { client: super::image_client(), runtime: runtime.handle().clone(), disk: None };
         (runtime, fetcher)
+    }
+
+    #[test]
+    fn small_private_pictures_stay_longer_in_memory() {
+        use super::{Arc, Duration, Instant};
+        let Some(minute_ago) = Instant::now().checked_sub(Duration::from_secs(60)) else { return };
+        let file = |n: usize| super::Entry::Ready(Arc::from(vec![0u8; n]), None, minute_ago);
+        let private = "https://media.discordapp.net/attachments/1/2/a.png?format=webp";
+        assert!(super::still_kept(private, &file(1000)));
+        assert!(!super::still_kept(private, &file(super::SMALL_FILE + 1)));
+        assert!(!super::still_kept("https://cdn.discordapp.com/avatars/1/a.webp", &file(1000)));
     }
 
     #[test]

@@ -1,5 +1,25 @@
 # Changelog
 
+## 1.1.0
+
+### New
+
+- **Reporting:** report a server, a message or a profile to Discord from inside Velora. Nothing is sent
+  until you press the last button.
+- **Shop:** choose a product's colour, add it to your wishlist, and copy or open its link.
+- **Family Center:** Settings → Account lists the accounts linked to yours. Linking stays on discord.com.
+
+### Changed
+
+- Pictures in channels load much faster: they are fetched as WebP, about 38 KB instead of 280 KB for a
+  typical announcement picture, and the ones on screen no longer wait behind the ones above.
+- Going back to a channel within 15 minutes shows its small pictures without downloading them again.
+
+### Fixed
+
+- Going back to a channel you had left on a message that is now hidden shows the newest messages.
+- Bundles in the shop list what they contain.
+
 ## 1.0.0
 
 The first release, based on RustCord 0.4.58. What is different from it:

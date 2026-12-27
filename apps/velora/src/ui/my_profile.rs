@@ -91,8 +91,8 @@ fn submission(widgets: &[Value]) -> Option<Vec<Value>> {
 /// A wishlist item as the shop's product card draws it.
 fn wished_product(item: &Value, shop: &[&ShopProduct]) -> Option<ShopProduct> {
     let sku = Id::from_value(&item["sku_id"])?;
-    if let Some(p) = shop.iter().find(|p| p.sku_id == sku) {
-        return Some((*p).clone());
+    if let Some(p) = shop.iter().flat_map(|p| std::iter::once(*p).chain(&p.variants)).find(|p| p.sku_id == sku) {
+        return Some(p.clone());
     }
     let items = match &item["bundle_items"] {
         Value::Array(list) => json!(list),
@@ -110,7 +110,7 @@ fn title(ui: &mut Ui, t: &Theme, text: &str) {
 }
 
 /// A 28 px round button over a card's top right corner.
-fn corner_button(ui: &mut Ui, t: &Theme, card: Rect, id: egui::Id, glyph: &str, tip: &str) -> bool {
+pub(in crate::ui) fn corner_button(ui: &mut Ui, t: &Theme, card: Rect, id: egui::Id, glyph: &str, tip: &str) -> bool {
     let r = Rect::from_min_size(pos2(card.right() - 36.0, card.top() + 8.0), vec2(28.0, 28.0));
     let resp = ui.interact(r, id, Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
     // (Dark under it: Liquid Glass surfaces let the picture show through.)
@@ -460,6 +460,42 @@ impl Velora {
         known.map(|a| a.name.clone())
     }
 
+    /// Your wishlist's id: the key of the profile's settings for it.
+    fn wishlist_id(&self) -> Option<String> {
+        match self.api_results.get(RAW) {
+            Some(Ok(v)) => v["wishlist_settings"].as_object().and_then(|o| o.keys().next().cloned()),
+            _ => None,
+        }
+    }
+
+    /// Put a product on your wishlist, or take it off.
+    pub(in crate::ui) fn wish(&mut self, sku: Id, on: bool) {
+        if self.api_busy(WISH_EDIT) {
+            return;
+        }
+        if on {
+            self.api(WISH_EDIT, Method::POST, "/users/@me/wishlist/items", Some(json!({ "sku_id": sku.to_string() })));
+        } else if let Some(id) = self.wishlist_id() {
+            self.api(WISH_EDIT, Method::DELETE, format!("/users/@me/wishlists/{id}/items/{sku}"), None);
+        }
+    }
+
+    /// What's on your wishlist, for the Shop's hearts (`None` until known).
+    pub(in crate::ui) fn wished(&mut self) -> Option<std::collections::HashSet<Id>> {
+        let me = self.store.me_id()?;
+        self.api_get_once(RAW, format!("/users/{me}/profile"));
+        self.my_profile_answers(me);
+        if !matches!(self.api_results.get(RAW), Some(Ok(_))) {
+            return None;
+        }
+        let Some(id) = self.wishlist_id() else { return Some(Default::default()) };
+        self.api_get_once(WISHLIST, format!("/wishlists/{id}"));
+        match self.api_results.get(WISHLIST) {
+            Some(Ok(v)) => Some(v["wishlist_items"].as_array().into_iter().flatten().filter_map(|i| Id::from_value(&i["sku_id"])).collect()),
+            _ => None,
+        }
+    }
+
     fn my_wishlist(&mut self, ui: &mut Ui, t: &Theme) {
         // (Its id is the key of the profile's settings for it.)
         let id = match self.api_results.get(RAW) {
@@ -538,10 +574,10 @@ impl Velora {
         }
         self.apply_store_action(action);
         if !self.api_busy(WISH_EDIT) {
-            if let (Some(sku), Some(id)) = (remove, &id) {
-                self.api(WISH_EDIT, Method::DELETE, format!("/users/@me/wishlists/{id}/items/{sku}"), None);
+            if let Some(sku) = remove {
+                self.wish(sku, false);
             } else if let Some(sku) = wish {
-                self.api(WISH_EDIT, Method::POST, "/users/@me/wishlist/items", Some(json!({ "sku_id": sku.to_string() })));
+                self.wish(sku, true);
             }
         }
         if open_shop {

@@ -74,6 +74,8 @@ pub enum GuildAct {
     Boost,
     SecurityActions,
     ReportRaid,
+    /// Report the server to Discord.
+    Report,
     Move(GuildMove),
     Leave,
     CopyId,
@@ -349,7 +351,8 @@ impl Velora {
         // Discord's menu there; nothing else of it may change.
         if self.store.lurking.contains(&g) {
             let leave = Row::Item { glyph: None, label: "Leave Server".into(), sub: None, act: GuildAct::Leave, danger: true, enabled: true };
-            let mut rows = vec![leave];
+            let report = Row::Item { glyph: None, label: "Report Server".into(), sub: None, act: GuildAct::Report, danger: true, enabled: true };
+            let mut rows = vec![report, leave];
             rows.extend(self.copy_server_info(&gs.guild));
             return rows;
         }
@@ -418,6 +421,7 @@ impl Velora {
         rows.push(Row::Sub { glyph: None, label: "Move to...".into(), sub: None, rows: move_rows });
         if !owner {
             rows.push(Row::Sep);
+            rows.push(Row::Item { glyph: None, label: "Report Server".into(), sub: None, act: GuildAct::Report, danger: true, enabled: true });
             rows.push(Row::Item { glyph: None, label: "Leave Server".into(), sub: None, act: GuildAct::Leave, danger: true, enabled: true });
         }
         rows.extend(self.copy_server_info(&gs.guild));
@@ -551,6 +555,7 @@ impl Velora {
                 self.api_get_once(&tag_guild(g), format!("/guilds/{g}"));
                 self.guild_dialog = Some(GuildDialog::ReportRaid { guild: g, picked: Vec::new() });
             }
+            GuildAct::Report => self.open_report(super::report::Target::Guild(g)),
             GuildAct::Move(to) => self.move_guild(g, to),
             // (A server you only preview is left at once, back to Discover, as
             // Discord's client leaves it.)

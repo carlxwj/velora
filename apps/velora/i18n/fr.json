@@ -6108,5 +6108,22 @@
   "There are no pending message requests.": "Il n'y a aucune demande de message en attente.",
   "Your friends will show up here.": "Tes amis s'afficheront ici.",
   "No one with that name.": "Personne avec ce nom.",
-  "You haven't blocked anyone.": "Tu n'as bloqué personne."
+  "You haven't blocked anyone.": "Tu n'as bloqué personne.",
+  "Report Server": "Signaler le serveur",
+  "Report Message": "Signaler le message",
+  "Report User Profile": "Signaler le profil",
+  "Couldn't send your report: {error}": "Impossible d'envoyer ton signalement : {error}",
+  "send your report": "envoie ton signalement",
+  "Couldn't load Discord's report form. {error}": "Impossible de charger le formulaire de signalement de Discord. {error}",
+  "Connected as your parent or guardian": "Lié à toi comme parent ou tuteur",
+  "Connected as your teen": "Lié à toi comme adolescent",
+  "Request waiting for an answer on discord.com": "Demande en attente de réponse sur discord.com",
+  "Report a server, a message or a profile.": "Signaler un serveur, un message ou un profil.",
+  "Discord's own questions, answered inside Velora.": "Les questions de Discord, directement dans Velora.",
+  "A fuller shop.": "Une boutique plus complète.",
+  "Colours to choose from, your wishlist, and a menu to copy or open a product's link.": "Les couleurs au choix, ta liste de souhaits, et un menu pour copier ou ouvrir le lien d'un article.",
+  "Family Center.": "Le Centre familial.",
+  "Settings → Account shows the accounts linked to yours.": "Paramètres → Compte affiche les comptes liés au tien.",
+  "Pictures load much faster.": "Les images arrivent bien plus vite.",
+  "What's on your screen comes first, in files several times smaller.": "Ce qui est à l'écran passe en premier, avec des fichiers plusieurs fois plus légers."
 }

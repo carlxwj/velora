@@ -1005,7 +1005,8 @@ pub(super) fn picture_url(a: &Attachment, w: f32, h: f32) -> String {
         a.url.clone()
     } else {
         let sep = if base.contains('?') { '&' } else { '?' };
-        format!("{base}{sep}width={}&height={}", w as u32, h as u32)
+        // (WebP, as Discord asks: a PNG's copy is a PNG, eight times the size.)
+        format!("{base}{sep}format=webp&width={}&height={}", w as u32, h as u32)
     }
 }
 
@@ -3623,7 +3624,10 @@ impl Velora {
                         ui.scroll_with_delta_animation(vec2(0.0, -(target - viewport.top())), egui::style::ScrollAnimation::none());
                         self.scroll_restore.set(None);
                         ui.ctx().request_repaint();
-                    } else if !restore_ready && cm.loaded && !cm.loading && !cm.from_cache {
+                    } else if restore_ready {
+                        // Loaded but not drawn (hidden, or in a closed run of a blocked person): stay at the bottom.
+                        self.scroll_restore.set(None);
+                    } else if cm.loaded && !cm.loading && !cm.from_cache {
                         // Not loaded yet: older pages until it is (20 at most);
                         // gone (deleted) or too far back: the bottom, as usual.
                         if cm.has_more && pages < 20 && cm.list.first().is_some_and(|f| msg < f.id) {
@@ -7808,6 +7812,7 @@ impl Velora {
             CopyLink,
             Speak,
             Delete,
+            Report,
             CopyId,
             Plugin(usize, &'static str),
             CopyImage,
@@ -7934,6 +7939,9 @@ impl Velora {
                             if menu_row(ui, &t, icon::DELETE, "Delete Message", true, false).clicked() {
                                 choice = Some(Choice::Delete);
                             }
+                        }
+                        if !mine && live && !m.meta.deleted && menu_row(ui, &t, icon::SHIELD, "Report Message", true, false).clicked() {
+                            choice = Some(Choice::Report);
                         }
                         if !plugin_actions.is_empty() {
                             menu_separator(ui, &t);
@@ -8090,6 +8098,7 @@ impl Velora {
                 Choice::Speak => self.speak(c, id),
                 Choice::StopSpeaking => self.stop_speaking(),
                 Choice::Delete => self.ask_delete(m.clone()),
+                Choice::Report => self.open_report(super::report::Target::Message { channel: c, message: id, author: m.author.id }),
                 Choice::CopyId => ctx.copy_text(m.id.to_string()),
                 Choice::Plugin(p, a) => self.run_plugin_action(c, id, p, a),
                 Choice::CopyImage => {

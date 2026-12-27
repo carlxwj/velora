@@ -56,7 +56,7 @@ fn media_sized_at(ppp: f32, m: &EmbedMedia, w: f32, h: f32) -> String {
     if m.width.is_some_and(|nw| nw <= pw) && m.height.is_some_and(|nh| nh <= ph) {
         return url;
     }
-    format!("{url}{}width={pw}&height={ph}", if url.contains('?') { '&' } else { '?' })
+    format!("{url}{}format=webp&width={pw}&height={ph}", if url.contains('?') { '&' } else { '?' })
 }
 
 fn dims(m: &EmbedMedia, default: (f32, f32)) -> (f32, f32) {

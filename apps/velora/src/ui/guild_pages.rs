@@ -664,7 +664,7 @@ fn input_look(ui: &mut Ui, t: &Theme) {
 }
 
 /// A dark, rounded text input like Discord's forms.
-fn form_input(ui: &mut Ui, t: &Theme, text: &mut String, hint: &str, max: usize, id: egui::Id, multiline: bool) -> Response {
+pub(super) fn form_input(ui: &mut Ui, t: &Theme, text: &mut String, hint: &str, max: usize, id: egui::Id, multiline: bool) -> Response {
     let out = Frame::none()
         .fill(t.input_bg)
         .rounding(8.0)

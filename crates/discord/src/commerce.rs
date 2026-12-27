@@ -250,7 +250,7 @@ pub struct ShopProduct {
     pub name: String,
     pub summary: String,
     /// 0 avatar decoration, 1 profile effect, 2 nameplate, 3 profile frame,
-    /// 1000 bundle.
+    /// 1000 bundle, 2000 the same item in several colours (`variants`).
     #[serde(rename = "type")]
     pub kind: u32,
     pub items: Vec<ShopItem>,
@@ -258,6 +258,18 @@ pub struct ShopProduct {
     pub prices: HashMap<String, ShopPrice>,
     /// A bundle's products (kept raw: one odd entry mustn't lose the Shop).
     pub bundled_products: serde_json::Value,
+    /// The colours of a type 2000 product, each a product of its own.
+    #[serde(deserialize_with = "readable")]
+    pub variants: Vec<ShopProduct>,
+    /// A variant's colour: its name, and "#RRGGBB".
+    pub variant_label: Option<String>,
+    pub variant_value: Option<String>,
+}
+
+/// The products that can be read: one odd entry mustn't lose the Shop.
+fn readable<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<ShopProduct>, D::Error> {
+    let list = Option::<Vec<serde_json::Value>>::deserialize(d)?.unwrap_or_default();
+    Ok(list.into_iter().filter_map(|v| serde_json::from_value(v).ok()).collect())
 }
 
 #[derive(Clone, Debug, Default, Deserialize)]
@@ -333,6 +345,25 @@ impl Money {
 impl ShopProduct {
     fn price(&self, key: &str) -> Option<&Money> {
         self.prices.get(key)?.country_prices.prices.first()
+    }
+
+    /// Its description. A bundle's leaves a gap for what's in it.
+    pub fn about(&self) -> String {
+        let mut names: Vec<&str> = self.bundled_products.as_array().into_iter().flatten().filter_map(|p| p["name"].as_str()).collect();
+        names.dedup();
+        self.summary.replace("{joinedItems}", &names.join(", ")).trim().to_owned()
+    }
+
+    /// The product on show: the picked colour, or the product itself.
+    pub fn shown(&self, variant: usize) -> &ShopProduct {
+        self.variants.get(variant).or(self.variants.first()).unwrap_or(self)
+    }
+
+    /// A variant's colour as `[r, g, b]`.
+    pub fn swatch(&self) -> Option<[u8; 3]> {
+        let hex = self.variant_value.as_deref()?.trim_start_matches('#');
+        let n = u32::from_str_radix(hex, 16).ok().filter(|_| hex.len() == 6)?;
+        Some([(n >> 16) as u8, (n >> 8) as u8, n as u8])
     }
 
     pub fn regular_price(&self) -> Option<&Money> {
@@ -414,6 +445,26 @@ mod tests {
         assert_eq!(m.display_in("fr"), "9,05\u{a0}PLN");
         let m = Money { amount: 2399, currency: "eur".into(), exponent: 2 };
         assert_eq!((m.display_in("fr"), m.display_in("en-US")), ("23,99\u{a0}€".into(), "€23.99".into()));
+    }
+
+    #[test]
+    fn a_product_in_several_colours_shows_the_picked_one() {
+        let p: ShopProduct = serde_json::from_value(serde_json::json!({ "sku_id": "1", "type": 2000, "variants": [
+            { "sku_id": "2", "variant_label": "Red", "variant_value": "#ff0010", "type": 0 },
+            { "sku_id": ["odd"], "type": "odd" },
+            { "sku_id": "3", "variant_value": "red" },
+        ] })).unwrap();
+        assert_eq!((p.shown(0).sku_id, p.shown(1).sku_id, p.shown(9).sku_id), (Id(2), Id(3), Id(2)));
+        assert_eq!((p.shown(0).swatch(), p.shown(1).swatch()), (Some([255, 0, 16]), None));
+        let plain: ShopProduct = serde_json::from_value(serde_json::json!({ "sku_id": "4", "variants": null })).unwrap();
+        assert_eq!(plain.shown(1).sku_id, Id(4));
+    }
+
+    #[test]
+    fn a_bundle_names_what_is_in_it() {
+        let p: ShopProduct = serde_json::from_value(serde_json::json!({ "summary": "{joinedItems}", "bundled_products": [{ "name": "Halo" }, { "name": "Wings" }, { "name": "Wings" }] })).unwrap();
+        assert_eq!(p.about(), "Halo, Wings");
+        assert_eq!(ShopProduct { summary: "{joinedItems}".into(), ..Default::default() }.about(), "");
     }
 
     #[test]
