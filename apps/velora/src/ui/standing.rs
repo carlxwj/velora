@@ -3,6 +3,7 @@
 //! steps (All good … Suspended) and the violations Discord lists. Read-only:
 //! a violation's details and its appeal stay on discord.com.
 
+use super::button::Button;
 use crate::app::Velora;
 use crate::style::{bold_font, icon, icon_font, medium, overlay, Theme};
 use eframe::egui::{self, pos2, text::LayoutJob, vec2, Align, Color32, CursorIcon, FontId, Galley, Rect, Sense, Shape, Stroke, TextFormat, Ui};
@@ -23,6 +24,7 @@ const PATH: &str = "/safety-hub/@me";
 const TOS: &str = "https://discord.com/terms";
 const GUIDELINES: &str = "https://discord.com/guidelines";
 /// Discord's All good text (its links: `[text](target)`).
+const AGE_GROUPS: &str = "https://support.discord.com/hc/en-us/articles/30326565624343";
 const ALL_GOOD_TEXT: &str = "Thank you for upholding Discord's [Terms of Service](termsOfService) and [Community Guidelines](communityGuidelines). If you have a violation, it will appear here.";
 /// Violations a group shows at first, and more at a time.
 const PAGE: usize = 3;
@@ -256,6 +258,45 @@ fn svg(ui: &Ui, key: &str, bytes: &'static [u8], color: Color32, rect: Rect) {
     egui::Image::new(super::add_server::tinted_svg(key, bytes, color)).paint_at(ui, rect);
 }
 
+/// Discord's Account Status row: 12 px padding (out into the margin), a 48 px
+/// tile (when `tile` gives its colour), 12 px gaps, a title over marked text
+/// and `trailing` px kept on the right (ending in a chevron when the row
+/// `opens` something). The tile, the middle of the right edge, and whether it
+/// was clicked.
+#[allow(clippy::too_many_arguments)]
+fn status_row(ui: &mut Ui, t: &Theme, title: &str, about: &str, urls: &[(&str, &str)], tile: Option<Color32>, trailing: f32, opens: bool) -> (Rect, egui::Pos2, bool) {
+    let (left, top, full) = (ui.cursor().left(), ui.cursor().top(), ui.available_width());
+    let id = ui.id().with(("status-row", title));
+    let about = crate::i18n::tr(about);
+    let text_x = left + if tile.is_some() { 60.0 } else { 0.0 };
+    let text_w = (left + full - text_x - 12.0 - trailing).max(120.0);
+    let plain = format(FontId::proportional(14.0), t.interactive_normal, 18.0);
+    let (desc, _) = marked(ui, about, text_w, plain.clone(), plain.clone(), t.text_link, None);
+    let content_h = (24.0 + desc.size().y).max(48.0);
+    let row = Rect::from_min_size(pos2(left - 12.0, top), vec2(full + 24.0, content_h + 24.0));
+    let resp = opens.then(|| ui.interact(row, id, Sense::click()).on_hover_cursor(CursorIcon::PointingHand));
+    if resp.as_ref().is_some_and(|r| r.hovered()) {
+        ui.painter().rect_filled(row, 16.0, t.controls.hover);
+    }
+    let mid = row.center().y;
+    let tile_rect = Rect::from_min_size(pos2(left, mid - 24.0), vec2(48.0, 48.0));
+    if let Some(bg) = tile {
+        ui.painter().rect_filled(tile_rect, 8.0, bg);
+    }
+    let text_top = mid - (24.0 + desc.size().y) / 2.0;
+    ui.painter().text(pos2(text_x, text_top), egui::Align2::LEFT_TOP, crate::i18n::tr(title), medium(16.0), t.header_primary);
+    // (The links inside take their own clicks.)
+    let (_, text_clicked) = marked_text(ui, id.with("links"), pos2(text_x, text_top + 24.0), about, text_w, plain.clone(), plain, t.text_link, urls);
+    let right = pos2(left + full, mid);
+    if let Some(resp) = &resp {
+        super::a11y(resp, egui::WidgetType::Button, crate::i18n::tr(title));
+        ui.painter().text(right - vec2(12.0, 0.0), egui::Align2::CENTER_CENTER, icon::CHEVRON_SMALL_RIGHT, icon_font(24.0), t.text_normal);
+    }
+    ui.allocate_rect(Rect::from_min_size(pos2(left, top), vec2(full, row.height())), Sense::hover());
+    ui.add_space(8.0);
+    (tile_rect, right, opens && (text_clicked || resp.is_some_and(|r| r.clicked())))
+}
+
 /// Which group a violation is in.
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 enum Group {
@@ -305,43 +346,52 @@ impl Velora {
         let label = crate::i18n::tr(standing.map_or("Loading", Standing::label));
         let about = standing.map_or("Loading your account standing...", Standing::about);
 
-        // Discord's row: 12 px padding (out into the margin), a 48 px tile,
-        // 12 px gaps, and on the right the standing and a chevron.
-        let left = ui.cursor().left();
-        let top = ui.cursor().top();
-        let full = ui.available_width();
         let label_w = ui.fonts(|f| f.layout_no_wrap(label.to_string(), medium(16.0), t.text_normal).size().x);
-        let trailing = label_w + 12.0 + 24.0;
-        let text_x = left + 60.0;
-        let text_w = (full - 60.0 - 12.0 - trailing).max(120.0);
-        let plain = format(FontId::proportional(14.0), t.interactive_normal, 18.0);
-        let (desc, _) = marked(ui, crate::i18n::tr(about), text_w, plain.clone(), plain.clone(), t.text_link, None);
-        let content_h = (20.0 + 4.0 + desc.size().y).max(48.0);
-        let row = Rect::from_min_size(pos2(left - 12.0, top), vec2(full + 24.0, content_h + 24.0));
-        let resp = ui.interact(row, ui.id().with("standing-row"), Sense::click());
-        if resp.hovered() {
-            ui.painter().rect_filled(row, 16.0, t.controls.hover);
-        }
-        let mid = row.center().y;
-        let tile = Rect::from_min_size(pos2(left, mid - 24.0), vec2(48.0, 48.0));
-        ui.painter().rect_filled(tile, 8.0, bg);
+        let (tile, right, clicked) = status_row(ui, t, "Account Standing", about, &[("termsOfService", TOS), ("communityGuidelines", GUIDELINES)], Some(bg), label_w + 36.0, true);
         svg(ui, key, bytes, fg, Rect::from_center_size(tile.center(), vec2(24.0, 24.0)));
-        let text_top = mid - content_h / 2.0 + (content_h - (24.0 + desc.size().y)) / 2.0;
-        ui.painter().text(pos2(text_x, text_top), egui::Align2::LEFT_TOP, crate::i18n::tr("Account Standing"), medium(16.0), t.header_primary);
-        let (_, text_clicked) = marked_text(ui, ui.id().with("standing-row-links"), pos2(text_x, text_top + 24.0), crate::i18n::tr(about), text_w, plain.clone(), plain, t.text_link, &[("termsOfService", TOS), ("communityGuidelines", GUIDELINES)]);
-        let right = left + full;
-        ui.painter().text(pos2(right - 24.0 - 12.0, mid), egui::Align2::RIGHT_CENTER, label, medium(16.0), t.text_normal);
-        ui.painter().text(pos2(right - 12.0, mid), egui::Align2::CENTER_CENTER, icon::CHEVRON_SMALL_RIGHT, icon_font(24.0), t.text_normal);
-        // (The links inside take their own clicks.)
-        if resp.on_hover_cursor(CursorIcon::PointingHand).clicked() || text_clicked {
+        ui.painter().text(right - vec2(36.0, 0.0), egui::Align2::RIGHT_CENTER, label, medium(16.0), t.text_normal);
+        if clicked {
             // Discord web reads it again as the page opens.
             if !self.demo {
                 self.api_results.remove(TAG);
             }
             ui.ctx().data_mut(|d| d.insert_temp(page_id(), true));
         }
-        ui.allocate_rect(Rect::from_min_size(pos2(left, top), vec2(full, row.height())), Sense::hover());
-        ui.add_space(8.0);
+    }
+
+    /// Your age group and, until Discord knows it, the button that opens its
+    /// check (on discord.com, never from here).
+    pub(super) fn age_row(&mut self, ui: &mut Ui, t: &Theme) {
+        let age = &self.store.age;
+        let (label, about) = if age.verified_adult() {
+            ("Adult", "You're in the adult age group.")
+        } else if age.verified_teen() {
+            ("Teen", "You're in the teen age group. [Some content and settings](more) meant for adults aren't available.")
+        } else {
+            ("Not confirmed", "Your age group hasn't been confirmed yet. [Some content and settings](more) meant for adults aren't available until you've [confirmed that you're an adult](more).")
+        };
+        let label = crate::i18n::tr(label);
+        let confirm = (!age.verified_adult() && !age.verified_teen()).then(|| Button::secondary("Confirm Age"));
+        let button_w = confirm.as_ref().map_or(0.0, |b| b.measure(ui) + 12.0);
+        let label_w = ui.fonts(|f| f.layout_no_wrap(label.to_string(), medium(16.0), t.text_normal).size().x);
+        let (tile, right, _) = status_row(ui, t, "Age Group", about, &[("more", AGE_GROUPS)], Some(crate::style::rgba(153, 153, 153, 20)), label_w + button_w, false);
+        let shield = super::settings_icons::shape("shield-user", "0 0 24 24", super::server_settings::SHIELD_USER, t.header_primary);
+        egui::Image::new(shield).paint_at(ui, Rect::from_center_size(tile.center(), vec2(24.0, 24.0)));
+        ui.painter().text(right - vec2(button_w, 0.0), egui::Align2::RIGHT_CENTER, label, medium(16.0), t.text_normal);
+        if let Some(b) = confirm {
+            let size = vec2(button_w - 12.0, super::button::Size::Md.height());
+            // (In a ui of its own: placing it here would move the next row up.)
+            let mut over = ui.new_child(egui::UiBuilder::new().max_rect(ui.max_rect()));
+            if b.put(&mut over, t, Rect::from_center_size(right - vec2(size.x / 2.0, 0.0), size)).clicked() {
+                self.open_discord(ui, "confirm your age");
+            }
+        }
+    }
+
+    /// Family Centre's way in. True when clicked.
+    pub(super) fn family_setup_row(&self, ui: &mut Ui, t: &Theme) -> bool {
+        let about = "Connect with a parent or guardian so they can stay in the loop. Your messages stay private and you'll always see exactly what they see.";
+        status_row(ui, t, "Set up Family Centre", about, &[], None, 24.0, true).2
     }
 
     /// The header's breadcrumb on the page: "Account / Account Standing".

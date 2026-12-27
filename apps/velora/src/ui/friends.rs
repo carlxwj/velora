@@ -240,7 +240,6 @@ const SUGGESTION: u8 = 99;
 struct Row {
     id: Id,
     kind: u8,
-    user: User,
     name: String,
 }
 
@@ -258,6 +257,13 @@ struct GameCard {
     act: Activity,
     /// Friends playing the same thing (for activities without rich presence).
     party: Vec<Id>,
+}
+
+impl GameCard {
+    /// Rich presence: a card of its own.
+    fn rich(&self) -> bool {
+        self.act.details.is_some() || self.act.state.is_some() || self.act.assets.is_some()
+    }
 }
 
 impl Velora {
@@ -397,7 +403,7 @@ impl Velora {
                 .friend_suggestions
                 .values()
                 .filter(|s| !self.store.relationships.contains_key(&s.user.id))
-                .map(|s| Row { id: s.user.id, kind: SUGGESTION, name: crate::streamer::name(&s.user).into_owned(), user: s.user.clone() })
+                .map(|s| Row { id: s.user.id, kind: SUGGESTION, name: crate::streamer::name(&s.user).into_owned() })
                 .collect::<Vec<Row>>()
         });
         let mut rows: Vec<Row> = self
@@ -411,12 +417,9 @@ impl Velora {
                 FriendsTab::Suggestions => false,
                 FriendsTab::Blocked | FriendsTab::AddFriend => r.kind == 2,
             })
-            .map(|r| {
-                let user = self.store.users.get(&r.id).cloned().or_else(|| r.user.clone()).unwrap_or_default();
-                Row { id: r.id, kind: r.kind, name: self.friend_name(r.id), user }
-            })
+            .map(|r| Row { id: r.id, kind: r.kind, name: self.friend_name(r.id) })
             .chain(suggested.into_iter().flatten())
-            .filter(|r| query.is_empty() || r.name.to_lowercase().contains(&query) || r.user.username.to_lowercase().contains(&query))
+            .filter(|r| query.is_empty() || r.name.to_lowercase().contains(&query) || self.row_user(r.id).is_some_and(|u| u.username.to_lowercase().contains(&query)))
             .collect();
         // Received before sent, then by name.
         rows.sort_by_cached_key(|r| (r.kind == 4, r.name.to_lowercase()));
@@ -581,13 +584,27 @@ impl Velora {
     }
 
     /// One row of the friends list. Returns its action and whether it's hovered.
+    /// The person a row is about.
+    fn row_user(&self, id: Id) -> Option<&User> {
+        self.store
+            .users
+            .get(&id)
+            .or_else(|| self.store.relationships.get(&id).and_then(|r| r.user.as_ref()))
+            .or_else(|| self.store.friend_suggestions.get(&id).map(|s| &s.user))
+    }
+
     fn friend_row(&self, ui: &mut Ui, t: &Theme, row: &Row, prev_hovered: bool) -> (Option<FriendAction>, bool) {
         let mut action = None;
-        let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 62.0), Sense::click());
-        let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
-        if !ui.is_rect_visible(rect) {
+        // (With thousands of friends, a row out of sight is only its height.)
+        let size = vec2(ui.available_width(), 62.0);
+        if !ui.is_rect_visible(Rect::from_min_size(ui.cursor().min, size)) {
+            ui.allocate_space(size);
             return (None, false);
         }
+        let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
+        let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
+        let nobody = User::default();
+        let user = self.row_user(row.id).unwrap_or(&nobody);
         // Hovering the action buttons still counts as hovering the row.
         let hovered = ui.rect_contains_pointer(rect);
         if hovered {
@@ -597,8 +614,8 @@ impl Velora {
         }
         let status = self.store.status_of(row.id).to_string();
         let av = Rect::from_min_size(pos2(rect.left() + 10.0, rect.center().y - 16.0), vec2(32.0, 32.0));
-        paint_avatar(ui, av, Some(super::avatar_uri(&row.user, 64, hovered)), &row.name);
-        if let Some(deco) = super::decoration_uri(&row.user, hovered) {
+        paint_avatar(ui, av, Some(super::avatar_uri(user, 64, hovered)), &row.name);
+        if let Some(deco) = super::decoration_uri(user, hovered) {
             egui::Image::new(deco).paint_at(ui, av.expand(3.2));
         }
         if row.kind == 1 {
@@ -616,28 +633,28 @@ impl Velora {
         let name_y = rect.center().y - 9.0;
         let name_r = super::paint_text_emoji(ui, &painter, pos2(x, name_y), &row.name, bold_font(16.0), t.header_primary);
         let mut right = name_r.right();
-        if let Some(r) = super::paint_bot_badge(&painter, right + 4.0, name_y, &row.user, t) {
+        if let Some(r) = super::paint_bot_badge(&painter, right + 4.0, name_y, user, t) {
             right = r;
         }
-        if let Some((tag, badge)) = row.user.server_tag() {
+        if let Some((tag, badge)) = user.server_tag() {
             right += 4.0 + paint_tag_chip(ui, &painter, right + 4.0, name_y, &tag, badge.as_deref(), t);
         }
         let sub_pos = pos2(x, rect.center().y + 10.0);
         match row.kind {
             1 => {
                 if hovered {
-                    painter.text(pos2(right + 5.0, name_y + 1.0), Align2::LEFT_CENTER, crate::streamer::username(&row.user), FontId::proportional(14.0), t.text_muted);
+                    painter.text(pos2(right + 5.0, name_y + 1.0), Align2::LEFT_CENTER, crate::streamer::username(user), FontId::proportional(14.0), t.text_muted);
                 }
                 self.row_sub(row.id, &status).paint(ui, &painter, sub_pos, t.text_muted);
             }
             // A suggestion: what you call them (a contact's name), as in Discord.
             SUGGESTION => {
-                let username = crate::streamer::username(&row.user);
+                let username = crate::streamer::username(user);
                 let sub = self.store.friend_suggestions.get(&row.id).and_then(|s| s.name.as_deref()).unwrap_or(&username);
                 painter.text(sub_pos, Align2::LEFT_CENTER, sub, FontId::proportional(14.0), t.text_muted);
             }
             _ => {
-                painter.text(sub_pos, Align2::LEFT_CENTER, crate::streamer::username(&row.user), FontId::proportional(14.0), t.text_muted);
+                painter.text(sub_pos, Align2::LEFT_CENTER, crate::streamer::username(user), FontId::proportional(14.0), t.text_muted);
             }
         }
 
@@ -856,13 +873,13 @@ impl Velora {
     // ---- Active Now -----------------------------------------------------------
 
     fn active_now_cards(&self) -> (Vec<VoiceCard>, Vec<GameCard>) {
-        let friends: Vec<Id> = self.store.relationships.values().filter(|r| r.kind == 1).map(|r| r.id).collect();
+        let is_friend = |u: &Id| self.store.relationships.get(u).is_some_and(|r| r.kind == 1);
         let mut voice: Vec<VoiceCard> = self
             .store
             .voice
             .iter()
             .filter_map(|(ch, users)| {
-                let in_it: Vec<Id> = users.iter().copied().filter(|u| friends.contains(u)).collect();
+                let in_it: Vec<Id> = users.iter().copied().filter(is_friend).collect();
                 (!in_it.is_empty()).then(|| VoiceCard {
                     guild: self.store.channels.get(ch).and_then(|c| c.guild_id),
                     channel: *ch,
@@ -873,21 +890,33 @@ impl Velora {
             .collect();
         voice.sort_by_key(|v| std::cmp::Reverse(v.members.len()));
 
-        let mut games: Vec<GameCard> = friends
-            .iter()
-            .filter(|id| self.store.status_of(**id) != "offline")
+        let mut games: Vec<GameCard> = self
+            .store
+            .relationships
+            .keys()
+            .filter(|id| is_friend(id) && self.store.status_of(**id) != "offline")
             .filter_map(|id| {
                 let act = self.store.presences.get(id)?.activities.iter().find(|a| a.kind != 4)?.clone();
                 Some(GameCard { user: *id, act, party: Vec::new() })
             })
             .collect();
         // Everyone playing the same plain (no rich presence) game shares a card.
-        let names: Vec<(Id, String)> = games.iter().map(|g| (g.user, g.act.name.to_lowercase())).collect();
-        for g in &mut games {
-            let key = g.act.name.to_lowercase();
-            g.party = names.iter().filter(|(_, n)| *n == key).map(|(u, _)| *u).collect();
+        let mut parties: std::collections::HashMap<String, Vec<Id>> = Default::default();
+        for g in &games {
+            parties.entry(g.act.name.to_lowercase()).or_default().push(g.user);
         }
         games.sort_by_key(|g| std::cmp::Reverse(g.act.timestamps.as_ref().and_then(|t| t.start).unwrap_or(0)));
+        // (Its first plain card stands for the game, the others go.)
+        games.retain_mut(|g| {
+            g.rich()
+                || match parties.remove(&g.act.name.to_lowercase()) {
+                    Some(party) => {
+                        g.party = party;
+                        true
+                    }
+                    None => false,
+                }
+        });
         (voice, games)
     }
 
@@ -917,7 +946,6 @@ impl Velora {
         }
         let now = crate::app::now_ms();
         let mut ticking = false;
-        let mut shown_parties: Vec<String> = Vec::new();
         crate::ui::scroll::vertical().auto_shrink([false, false]).show(ui, |ui| {
             ui.spacing_mut().item_spacing.y = 0.0;
             for v in &voice {
@@ -927,16 +955,7 @@ impl Velora {
                 ui.add_space(12.0);
             }
             for g in &games {
-                let rich = g.act.details.is_some() || g.act.state.is_some() || g.act.assets.is_some();
-                if !rich {
-                    // One card per plain game, listing everyone in it.
-                    let key = g.act.name.to_lowercase();
-                    if shown_parties.contains(&key) {
-                        continue;
-                    }
-                    shown_parties.push(key);
-                }
-                let (a, ticks) = self.game_card(ui, t, g, rich, now);
+                let (a, ticks) = self.game_card(ui, t, g, g.rich(), now);
                 ticking |= ticks;
                 if a.is_some() {
                     action = a;

@@ -183,7 +183,7 @@ pub use native::DISPLAY_HZ;
 
 /// Velora: see `native::frozen`.
 #[cfg(all(feature = "glow", target_os = "windows"))]
-pub use native::{DROP_FRAMES, RENEW_WINDOW};
+pub use native::{DROP_FRAMES, RENEW_WINDOW, STUCK};
 
 #[cfg(not(target_arch = "wasm32"))]
 pub mod icon_data;

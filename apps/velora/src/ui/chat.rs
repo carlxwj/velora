@@ -312,7 +312,10 @@ fn system_icon(ui: &Ui, t: &crate::style::Theme, kind: u8, rect: Rect) {
         // A call: Discord's phone, green (red for one you missed).
         3 | MISSED_CALL => {
             let color = if kind == MISSED_CALL { t.danger } else { green };
-            p.text(c, Align2::CENTER_CENTER, icon::PHONE_CALL, icon_font(18.0), color);
+            // (The handset alone: the one with waves is the call button.)
+            const HANDSET: &[(bool, &str)] = &[(false, "M22.71 16.86C22.33 19.75 19.87 21.91 16.95 21.9C8.76 21.9 2.1 15.24 2.1 7.05C2.09 4.13 4.25 1.67 7.14 1.29C7.87 1.2 8.57 1.6 8.86 2.27L11.04 7.13V7.14C11.26 7.65 11.21 8.24 10.91 8.7C10.89 8.73 10.87 8.75 10.85 8.78L8.7 11.32C9.47 12.89 11.11 14.52 12.7 15.3L15.21 13.16C15.24 13.14 15.26 13.12 15.29 13.1C15.76 12.79 16.34 12.74 16.86 12.96L16.87 12.96L21.73 15.14C22.4 15.43 22.8 16.13 22.71 16.86Z")];
+            let key = if kind == MISSED_CALL { "handset-missed" } else { "handset" };
+            egui::Image::new(super::settings_icons::shape(key, "0 0 24 24", HANDSET, color)).paint_at(ui, Rect::from_center_size(c, vec2(16.0, 16.0)));
         }
         // Removed / left: the red one, pointing back.
         2 | 34 | 53 | 54 => {
@@ -1873,6 +1876,9 @@ impl Velora {
                             // Its emoji as pictures, custom (Nitro) ones too, like Discord's header.
                             let (y, x) = (ui.max_rect().center().y, ui.cursor().min.x);
                             let painter = ui.painter().clone();
+                            // Its mentions by name, commands too.
+                            let here = Message { channel_id: ch, ..Default::default() };
+                            let topic = &self.named_mentions(&here, topic);
                             let (r, cut) = super::paint_topic(ui, &painter, pos2(x, y), topic, crate::style::medium(14.0), t.text_muted, ui.available_width().max(0.0));
                             // A click opens it in full (Discord's Channel Topic).
                             let resp = ui.allocate_exact_size(vec2(r.width(), 24.0), Sense::click()).1.on_hover_cursor(egui::CursorIcon::PointingHand);
@@ -3441,6 +3447,7 @@ impl Velora {
                             continue;
                         }
                     }
+                    let listed = !new_day && !unread_here && is_system(m) && prev.is_some_and(is_system);
                     let grouped = !new_day
                         && !unread_here
                         && prev.is_some_and(|p| {
@@ -3523,7 +3530,7 @@ impl Velora {
                         if dated {
                             self.divider(&mut row, &date(), unread_here);
                         }
-                        self.message_row(&mut row, m, grouped, unread_here && !dated, me, prev_toolbar, editing, actions);
+                        self.message_row(&mut row, m, grouped, listed, unread_here && !dated, me, prev_toolbar, editing, actions);
                         if toolbar {
                             self.post_toolbar(&mut row, channel, m, last_id == Some(m.id), actions);
                         }
@@ -3536,7 +3543,7 @@ impl Velora {
                         if dated {
                             self.divider(ui, &date(), unread_here);
                         }
-                        self.message_row(ui, m, grouped, unread_here && !dated, me, prev_toolbar, editing, actions);
+                        self.message_row(ui, m, grouped, listed, unread_here && !dated, me, prev_toolbar, editing, actions);
                         if toolbar {
                             self.post_toolbar(ui, channel, m, last_id == Some(m.id), actions);
                         }
@@ -4891,6 +4898,8 @@ impl Velora {
                 id(u).map(|u| format!("@{}", self.user_name(m, u)))
             } else if let Some(c) = inner.strip_prefix('#') {
                 id(c).map(|c| format!("#{}", self.store.channel_name(c)))
+            } else if let Some((name, n)) = inner.strip_prefix('/').and_then(|c| c.rsplit_once(':')) {
+                id(n).map(|_| format!("/{name}"))
             } else {
                 None
             };
@@ -5167,6 +5176,8 @@ impl Velora {
         ui: &mut Ui,
         m: &Message,
         grouped: bool,
+        // A notice under another: no gap between them.
+        listed: bool,
         new_above: bool,
         me: Option<Id>,
         prev_toolbar: Option<(Id, Rect)>,
@@ -5186,7 +5197,7 @@ impl Velora {
         // (The 16 px is Accessibility → Space Between Message Groups.)
         let compact = super::COMPACT.load(std::sync::atomic::Ordering::Relaxed);
         let pad = if compact { 1.0 } else { 2.0 };
-        ui.add_space(if grouped { pad } else { pad + f32::from_bits(super::GROUP_SPACING.load(std::sync::atomic::Ordering::Relaxed)) });
+        ui.add_space(if listed { pad + 2.0 } else if grouped { pad } else { pad + f32::from_bits(super::GROUP_SPACING.load(std::sync::atomic::Ordering::Relaxed)) });
         // (Compact: every message has its time and name, grouped or not.)
         let grouped = grouped && !compact;
         let full_w = ui.available_width();
@@ -5390,7 +5401,7 @@ impl Velora {
             // spacing is half of that last gap).
             ui.add_space(16.0 - ui.spacing().item_spacing.x);
             ui.vertical(|ui| {
-                ui.set_max_width((full_w - 72.0 - 24.0).max(100.0));
+                ui.set_max_width((full_w - 72.0 - 16.0).max(100.0));
                 ui.spacing_mut().item_spacing.y = 3.0;
                 if !grouped && !system {
                     let time = RichText::new(&*format_timestamp(&m.timestamp)).size(12.0).color(t.text_muted);
@@ -6257,7 +6268,7 @@ impl Velora {
             None if markdown::is_emoji_only(&blocks) => 48.0,
             None => lh.unwrap_or((base * 1.375).round()),
         };
-        let is_quote = |b: Option<&Block>| matches!(b, Some(Block::Line { kind: LineKind::Quote, .. }));
+        let is_quote = |b: Option<&Block>| b.is_some_and(Block::quoted);
         // "(edited)" asked for: passed on to the last line when that's text;
         // otherwise set again after the blocks (not before: an earlier line
         // would take it), for the caller to put it on its own line.
@@ -6279,8 +6290,8 @@ impl Velora {
                     }
                 }
             }
-            match block {
-                Block::Code { code, lang } => {
+            let body = |ui: &mut Ui, actions: &mut Vec<UiAction>| match block {
+                Block::Code { code, lang, .. } => {
                     // Discord: 6 px above the box (one is the row gap), 18 px
                     // lines, nothing below.
                     ui.add_space(5.0);
@@ -6298,12 +6309,12 @@ impl Velora {
                             super::selection::text_label(ui, job, id, m.id.0, None, true);
                         });
                 }
-                Block::Line { kind, inlines } => {
+                Block::Line { kind, inlines, .. } => {
                     let kind = *kind;
                     if inlines.is_empty() {
                         // A blank line is a full (empty) line in Discord.
                         ui.add_space(lh.unwrap_or((base * 1.15).round()));
-                        continue;
+                        return;
                     }
                     let heading = matches!(kind, LineKind::Heading(_));
                     // Discord: h1 8 px above, h2 / h3 16 px (8 when first), all
@@ -6317,7 +6328,7 @@ impl Velora {
                         });
                     }
                     // (Only body lines are tight; headings keep their own height.)
-                    let lh = lh.filter(|_| matches!(kind, LineKind::Normal | LineKind::Quote | LineKind::Bullet(_) | LineKind::Numbered(..)));
+                    let lh = lh.filter(|_| matches!(kind, LineKind::Normal | LineKind::Bullet(_) | LineKind::Numbered(..)));
                     let (size, color) = match kind {
                         LineKind::Heading(1) => (24.0, if forced { color } else { t.header_primary }),
                         LineKind::Heading(2) => (20.0, if forced { color } else { t.header_primary }),
@@ -6329,23 +6340,6 @@ impl Velora {
                         self.edited_suffix.set(true);
                     }
                     match kind {
-                        LineKind::Quote => {
-                            // Discord's quote: one 4 px bar (rgb 108,108,118, round ends)
-                            // down the whole quote, text 12 px after it, 22 px lines.
-                            if !quote_first {
-                                ui.add_space(-ui.spacing().item_spacing.y);
-                            }
-                            let row = ui.horizontal(|ui| {
-                                ui.spacing_mut().item_spacing.x = 0.0;
-                                let (r, _) = ui.allocate_exact_size(vec2(4.0, lh.unwrap_or((size * 1.375).round())), Sense::hover());
-                                ui.add_space(12.0);
-                                self.inline_row(ui, m, block_index, render_key, inlines, size, emoji_size, lh, color, forced, heading, actions);
-                                r
-                            });
-                            let bar = Rect::from_min_max(row.inner.min, pos2(row.inner.right(), row.response.rect.bottom()));
-                            let rounding = Rounding { nw: if quote_first { 2.0 } else { 0.0 }, ne: if quote_first { 2.0 } else { 0.0 }, sw: if quote_last { 2.0 } else { 0.0 }, se: if quote_last { 2.0 } else { 0.0 } };
-                            ui.painter().rect_filled(bar, rounding, Color32::from_rgb(108, 108, 118));
-                        }
                         // Discord's lists: 16px in per level, the marker hanging left
                         // of the text, 4px between items.
                         LineKind::Bullet(depth) | LineKind::Numbered(_, depth) => {
@@ -6382,7 +6376,23 @@ impl Velora {
                         ui.add_space(6.0);
                     }
                 }
+            };
+            if !block.quoted() {
+                body(ui, actions);
+                continue;
             }
+            // Discord's quote: one 4 px bar (rgb 108,108,118, round ends)
+            // down the whole quote, its blocks 12 px after it.
+            if !quote_first {
+                ui.add_space(-ui.spacing().item_spacing.y);
+            }
+            let row = ui.horizontal_top(|ui| {
+                ui.add_space(16.0);
+                ui.vertical(|ui| body(ui, actions));
+            });
+            let r = row.response.rect;
+            let (top, bottom) = (if quote_first { 2.0 } else { 0.0 }, if quote_last { 2.0 } else { 0.0 });
+            ui.painter().rect_filled(r.with_max_x(r.left() + 4.0), Rounding { nw: top, ne: top, sw: bottom, se: bottom }, Color32::from_rgb(108, 108, 118));
         }
         if edited && !edited_inline {
             self.edited_suffix.set(true);
@@ -6398,12 +6408,14 @@ impl Velora {
         let chip = |s: String| measure(&s, crate::style::medium(base)) + 4.0;
         let mut widest: f32 = 0.0;
         for block in markdown::parse(text) {
-            let Block::Line { kind, inlines } = block else { return f32::INFINITY };
+            let Block::Line { kind, inlines, quote } = block else { return f32::INFINITY };
             let mut w = match kind {
-                LineKind::Quote => 16.0,
                 LineKind::Bullet(d) | LineKind::Numbered(_, d) => 16.0 * (d as f32 + 1.0),
                 _ => 0.0,
             };
+            if quote {
+                w += 16.0;
+            }
             let size = match kind {
                 LineKind::Heading(1) => 24.0,
                 LineKind::Heading(2) => 20.0,
@@ -6950,7 +6962,8 @@ impl Velora {
         } else if channel.guild_id.is_some() {
             crate::i18n::trf("Message #{name}", &[("name", &name)])
         } else {
-            crate::i18n::trf("Message @{name}", &[("name", &name)])
+            // (A group by its name alone.)
+            crate::i18n::trf(if channel.kind == channel_kind::GROUP_DM { "Message {name}" } else { "Message @{name}" }, &[("name", &name)])
         };
 
         let has_uploads = self.uploads.get(&ch).is_some_and(|u| !u.is_empty());

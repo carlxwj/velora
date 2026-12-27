@@ -96,6 +96,7 @@ pub mod soundboard;
 pub mod badges;
 pub mod invite;
 pub mod invite_card;
+pub(crate) mod shop;
 mod store;
 pub mod switch_accounts;
 pub mod moderation;
@@ -781,6 +782,7 @@ impl Velora {
         }
         self.server_settings_ui(ctx);
         self.quest_video_ui(ctx);
+        self.shop_item_ui(ctx);
         self.account_menu_ui(ctx);
         self.manage_accounts_ui(ctx);
         self.custom_status_dialog_ui(ctx);
@@ -1788,7 +1790,8 @@ const BRACKET_ADVANCE: f32 = 0.6;
 /// Emoji's own advance, the picture in its middle.
 const EMOJI_ADVANCE: f32 = 1.373;
 /// How wide a vertical-bar separator is drawn, in multiples of the font size.
-const BAR_ADVANCE: f32 = 0.5;
+/// (Measured on Discord: a whole em, the bar in its middle.)
+const BAR_ADVANCE: f32 = 1.0;
 
 /// A CJK corner bracket used as a separator beside an emoji ("📢」news"):
 /// Some(true) for a closing one (」』), Some(false) for an opening one
@@ -2246,14 +2249,41 @@ fn media_stand_in(ctx: &egui::Context, rect: Rect, rounding: f32, placeholder: O
 /// Paint an image filling `rect`, cropped to keep its proportions (CSS
 /// `object-fit: cover`, how Discord shows banners).
 pub fn paint_cover(ui: &Ui, rect: Rect, uri: &str, rounding: egui::Rounding) {
+    paint_cover_at(ui, rect, uri, rounding, vec2(0.5, 0.5));
+}
+
+/// [`paint_cover`] keeping the part of the picture at `keep` when it's cut
+/// (CSS `object-position`: 0 its left or top, 1 its right or bottom).
+pub fn paint_cover_at(ui: &Ui, rect: Rect, uri: &str, rounding: egui::Rounding, keep: egui::Vec2) {
     let img = egui::Image::new(uri);
     if let Ok(egui::load::TexturePoll::Ready { texture }) = img.load_for_size(ui.ctx(), rect.size()) {
         let (tw, th) = (texture.size.x.max(1.0), texture.size.y.max(1.0));
         let scale = (rect.width() / tw).max(rect.height() / th);
         let (vw, vh) = ((rect.width() / scale / tw).min(1.0), (rect.height() / scale / th).min(1.0));
-        let uv = Rect::from_min_max(pos2((1.0 - vw) / 2.0, (1.0 - vh) / 2.0), pos2((1.0 + vw) / 2.0, (1.0 + vh) / 2.0));
+        let uv = Rect::from_min_size(pos2((1.0 - vw) * keep.x, (1.0 - vh) * keep.y), vec2(vw, vh));
         img.uv(uv).rounding(rounding).paint_at(ui, rect);
     }
+}
+
+/// `url` decoded for a place of `size` points, in steps: while the window is
+/// resized its place changes at every pixel, and each used to be a download
+/// and a picture of its own, the place empty until it came. The step before
+/// stays on show until the next one is there.
+pub fn fitted(ui: &Ui, url: &str, size: egui::Vec2) -> String {
+    let px = size * ui.ctx().pixels_per_point();
+    let step = |v: f32| [128, 256, 384, 512, 768, 1024, 1536, 2048, 3072].into_iter().find(|s| *s as f32 >= v).unwrap_or(4096);
+    let uri = format!("{url}#fit={}x{}", step(px.x), step(px.y));
+    let ready = |uri: &str| matches!(egui::Image::new(uri).load_for_size(ui.ctx(), size), Ok(egui::load::TexturePoll::Ready { .. }));
+    let id = egui::Id::new(("fitted", url));
+    let last: Option<String> = ui.data(|d| d.get_temp(id));
+    if last.as_deref() == Some(&uri) {
+        return uri;
+    }
+    if ready(&uri) {
+        ui.data_mut(|d| d.insert_temp(id, uri.clone()));
+        return uri;
+    }
+    last.filter(|l| ready(l)).unwrap_or(uri)
 }
 
 /// [`paint_cover`] for a small still picture (a game's icon, a song's cover):

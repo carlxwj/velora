@@ -1,5 +1,29 @@
 # Changelog
 
+## 1.2.0
+
+### New
+
+- **Shop:** rebuilt around Featured, Browse (with search, sorting and filters), the Orbs Shop and the game shops.
+  Cards grow a little under the pointer and preview the item on your own profile.
+- **Product pages:** click a card to try the item on, see what a bundle contains and pick a colour. Buying stays
+  on discord.com.
+- **Account settings:** your age group is shown next to your account standing.
+
+### Changed
+
+- The Friends page takes 1.7 ms to prepare a frame instead of 7.3 with 3,000 friends.
+- The music player hides when nothing is playing, and comes back by itself when a song starts.
+- The profile panel in a direct message no longer turns grey with Liquid Glass.
+
+### Fixed
+
+- A window opened while the screen was off could stay empty: Velora now opens a new one when the screen is back.
+- Headings, lists, small text and code keep their form inside a quote, and `>>>` quotes the rest of the message.
+- Slash commands mentioned in a message or a channel topic show their name instead of their raw code.
+- Channel names with a vertical bar are spaced like Discord's.
+- The message box of a group no longer puts an @ before the group's name.
+
 ## 1.1.0
 
 ### New

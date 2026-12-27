@@ -71,7 +71,6 @@ pub fn channel_link(url: &str) -> Option<(Option<Id>, Id, Option<Id>)> {
 pub enum LineKind {
     Normal,
     Heading(u8),
-    Quote,
     /// "- item" / "* item", nested by two-space indents (depth 0–2).
     Bullet(u8),
     /// "1. item" (number, depth).
@@ -81,34 +80,53 @@ pub enum LineKind {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Block {
-    Line { kind: LineKind, inlines: Vec<Inline> },
-    Code { lang: String, code: String },
+    /// `quote`: inside a "> " or ">>> " quote, whose lines are whole blocks.
+    Line { kind: LineKind, inlines: Vec<Inline>, quote: bool },
+    Code { lang: String, code: String, quote: bool },
+}
+
+impl Block {
+    pub fn quoted(&self) -> bool {
+        matches!(self, Self::Line { quote: true, .. } | Self::Code { quote: true, .. })
+    }
 }
 
 pub fn parse(src: &str) -> Vec<Block> {
     let mut blocks = Vec::new();
     let mut spoilers = 0usize;
+    // After ">>> ", all the rest is quoted.
+    let mut quoted = false;
     let mut rest = src;
     loop {
         if let Some(start) = rest.find("```") {
             if let Some(len) = rest[start + 3..].find("```") {
-                parse_lines(&rest[..start], &mut blocks, &mut spoilers);
+                // ("> ```": the box is in the quote.)
+                let before = &rest[..start];
+                let (before, here) = match before.strip_suffix("> ") {
+                    Some(b) if b.is_empty() || b.ends_with('\n') => (b, true),
+                    _ => (before, false),
+                };
+                parse_lines(before, &mut blocks, &mut spoilers, &mut quoted);
+                // (">>> ```": that line held nothing but the mark.)
+                if before == ">>> " || before.ends_with("\n>>> ") {
+                    blocks.pop();
+                }
                 let inner = &rest[start + 3..start + 3 + len];
                 let (lang, code) = match inner.split_once('\n') {
                     Some((first, body)) if !first.is_empty() && !first.contains(' ') && first.len() < 20 => (first, body),
                     _ => ("", inner),
                 };
-                blocks.push(Block::Code { lang: lang.to_string(), code: code.trim_matches('\n').to_string() });
+                blocks.push(Block::Code { lang: lang.to_string(), code: code.trim_matches('\n').to_string(), quote: quoted || here });
                 rest = &rest[start + 3 + len + 3..];
                 continue;
             }
         }
-        parse_lines(rest, &mut blocks, &mut spoilers);
+        parse_lines(rest, &mut blocks, &mut spoilers, &mut quoted);
         return blocks;
     }
 }
 
-fn parse_lines(text: &str, blocks: &mut Vec<Block>, spoilers: &mut usize) {
+fn parse_lines(text: &str, blocks: &mut Vec<Block>, spoilers: &mut usize, quoted: &mut bool) {
     let text = text.strip_prefix('\n').unwrap_or(text);
     let text = text.strip_suffix('\n').unwrap_or(text);
     if text.is_empty() {
@@ -118,7 +136,24 @@ fn parse_lines(text: &str, blocks: &mut Vec<Block>, spoilers: &mut usize) {
     // per indent level whose first item decides bullets or numbers, and the
     // numbers count up from the first one ("- a / 1. b" is two bullets).
     let mut lists: [Option<(bool, u32)>; 3] = [None; 3];
+    let mut was_quote = *quoted;
     for line in text.split('\n') {
+        let (quote, line) = if *quoted {
+            (true, line)
+        } else if let Some(b) = line.strip_prefix(">>> ") {
+            *quoted = true;
+            (true, b)
+        } else if let Some(b) = line.strip_prefix("> ") {
+            (true, b)
+        } else if line == ">" {
+            (true, "")
+        } else {
+            (false, line)
+        };
+        if quote != was_quote {
+            lists = [None; 3];
+            was_quote = quote;
+        }
         let (kind, body) = if let Some(b) = line.strip_prefix("### ") {
             (LineKind::Heading(3), b)
         } else if let Some(b) = line.strip_prefix("## ") {
@@ -127,10 +162,6 @@ fn parse_lines(text: &str, blocks: &mut Vec<Block>, spoilers: &mut usize) {
             (LineKind::Heading(1), b)
         } else if let Some(b) = line.strip_prefix("-# ") {
             (LineKind::Subtext, b)
-        } else if let Some(b) = line.strip_prefix("> ") {
-            (LineKind::Quote, b)
-        } else if line == ">" {
-            (LineKind::Quote, "")
         } else if let Some((kind, b)) = list_item(line) {
             (kind, b)
         } else {
@@ -156,7 +187,7 @@ fn parse_lines(text: &str, blocks: &mut Vec<Block>, spoilers: &mut usize) {
                 other
             }
         };
-        blocks.push(Block::Line { kind, inlines: parse_inline(body, spoilers) });
+        blocks.push(Block::Line { kind, inlines: parse_inline(body, spoilers), quote });
     }
 }
 
@@ -453,7 +484,7 @@ pub fn parse_inline(s: &str, spoilers: &mut usize) -> Vec<Inline> {
 /// blank lines beside it. `None`: no title there, the line as it is.
 pub fn bold_title_gap(blocks: &[Block], i: usize) -> Option<f32> {
     let blank = |b: &Block| matches!(b, Block::Line { inlines, .. } if inlines.is_empty());
-    let title = |b: &Block| matches!(b, Block::Line { kind: LineKind::Normal, inlines } if !inlines.is_empty() && inlines.iter().all(|x| matches!(x, Inline::Text(_, st) if st.bold)));
+    let title = |b: &Block| matches!(b, Block::Line { kind: LineKind::Normal, inlines, quote: false } if !inlines.is_empty() && inlines.iter().all(|x| matches!(x, Inline::Text(_, st) if st.bold)));
     let before = blocks[..i].iter().rev().find(|b| !blank(b));
     if blank(&blocks[i]) {
         let after = blocks[i..].iter().find(|b| !blank(b));
@@ -484,6 +515,26 @@ pub fn is_emoji_only(blocks: &[Block]) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_quote_holds_whole_blocks() {
+        let kinds = |s: &str| {
+            parse(s)
+                .iter()
+                .map(|b| match b {
+                    Block::Line { kind, .. } => (Some(*kind), b.quoted()),
+                    Block::Code { .. } => (None, b.quoted()),
+                })
+                .collect::<Vec<_>>()
+        };
+        use LineKind::*;
+        assert_eq!(kinds("> -# small\n> - item\nout"), [(Some(Subtext), true), (Some(Bullet(0)), true), (Some(Normal), false)]);
+        // ">>> " quotes all that follows, code boxes too.
+        assert_eq!(kinds("in\n>>> # a\nb\n```c```\nd"), [(Some(Normal), false), (Some(Heading(1)), true), (Some(Normal), true), (None, true), (Some(Normal), true)]);
+        assert_eq!(kinds(">>> ```c```"), [(None, true)]);
+        assert_eq!(kinds("> ```c```\nout"), [(None, true), (Some(Normal), false)]);
+        assert_eq!(kinds(">no"), [(Some(Normal), false)]);
+    }
 
     #[test]
     fn a_bold_line_stands_apart_in_an_embed() {
@@ -569,6 +620,6 @@ mod tests {
     fn code_block() {
         let b = parse("before\n```rust\nfn x() {}\n```\nafter");
         assert_eq!(b.len(), 3);
-        assert_eq!(b[1], Block::Code { lang: "rust".into(), code: "fn x() {}".into() });
+        assert_eq!(b[1], Block::Code { lang: "rust".into(), code: "fn x() {}".into(), quote: false });
     }
 }

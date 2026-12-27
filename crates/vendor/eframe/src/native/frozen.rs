@@ -17,8 +17,11 @@ use winapi::shared::windef::HWND;
 use winapi::um::{wingdi, winuser};
 
 /// Test aid: frames are not presented, as when the picture freezes, until the
-/// window is replaced.
-pub static DROP_FRAMES: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// window has been replaced this many times.
+pub static DROP_FRAMES: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+
+/// New windows didn't bring the picture back either: only a new process does.
+pub static STUCK: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// Asks for a new main window in place of the open one, once that isn't in full
 /// screen: a fresh surface, whatever the driver made of the old one.
@@ -27,6 +30,8 @@ pub static RENEW_WINDOW: std::sync::atomic::AtomicBool = std::sync::atomic::Atom
 const SHADES: [u8; 2] = [0, 24];
 /// Readings in a row that didn't follow the pixel before the window counts as frozen.
 const MISSES: u8 = 3;
+/// New windows in a row without a picture before the process counts as [`STUCK`].
+const TRIES: u8 = 2;
 
 /// Whether the readings follow the pixel.
 #[derive(Default)]
@@ -34,6 +39,8 @@ struct Verdict {
     last: Option<u8>,
     /// It has followed once: this window's picture can be read at all.
     works: bool,
+    /// This very window's picture has followed.
+    followed: bool,
     misses: u8,
 }
 
@@ -42,7 +49,7 @@ impl Verdict {
     /// (a locked PC), so a reading that didn't follow counts only then.
     fn read(&mut self, shade: u8, in_use: bool) {
         match self.last.replace(shade) {
-            Some(last) if last.abs_diff(shade) >= 6 => (self.works, self.misses) = (true, 0),
+            Some(last) if last.abs_diff(shade) >= 6 => (self.works, self.followed, self.misses) = (true, true, 0),
             Some(_) if self.works && in_use => self.misses = self.misses.saturating_add(1),
             _ => {}
         }
@@ -53,21 +60,50 @@ impl Verdict {
 struct Check {
     running: bool,
     verdict: Verdict,
+    /// There was no monitor at a reading.
+    blind: bool,
+}
+
+impl Check {
+    /// A reading, or none without a monitor. True when the monitor is back and this
+    /// window never had a picture: opened without one, the driver may never give it any.
+    fn read(&mut self, shade: Option<u8>, in_use: bool) -> bool {
+        let Some(shade) = shade else {
+            (self.verdict.last, self.blind) = (None, true);
+            return false;
+        };
+        self.verdict.read(shade, in_use);
+        std::mem::take(&mut self.blind) && !self.verdict.followed
+    }
 }
 
 pub struct Watch {
     lit: bool,
     at: Instant,
     check: Arc<Mutex<Check>>,
+    /// Windows opened in a row because the one before had no picture.
+    tries: u8,
 }
 
 impl Default for Watch {
     fn default() -> Self {
-        Self { lit: false, at: Instant::now(), check: Arc::default() }
+        Self { lit: false, at: Instant::now(), check: Arc::default(), tries: 0 }
     }
 }
 
 impl Watch {
+    /// For the window that takes this one's place. After a frozen one it counts
+    /// as readable from the start: the driver may freeze it before its first
+    /// picture, and it would stay blank for good.
+    pub fn next(&self) -> Self {
+        let next = Self { tries: if self.frozen() { self.tries.saturating_add(1) } else { 0 }, ..Self::default() };
+        if let (true, Ok(mut c)) = (self.frozen(), next.check.lock()) {
+            c.verdict.works = true;
+        }
+        STUCK.store(next.tries > TRIES, std::sync::atomic::Ordering::Relaxed);
+        next
+    }
+
     fn misses(&self) -> u8 {
         self.check.lock().map_or(0, |c| c.verdict.misses)
     }
@@ -77,12 +113,21 @@ impl Watch {
         self.misses() > 0
     }
 
+    /// (While new windows don't help, one is opened every ten seconds at most.)
     pub fn frozen(&self) -> bool {
-        self.misses() >= MISSES
+        self.misses() >= if self.tries > TRIES { 30 } else { MISSES }
+    }
+
+    fn followed(&self) -> bool {
+        self.check.lock().is_ok_and(|c| c.verdict.followed)
     }
 
     /// After a frame is drawn, before it is presented.
     pub fn mark(&mut self, gl: &glow::Context, hwnd: isize, height: u32, ctx: &egui::Context) {
+        if self.tries > 0 && self.followed() {
+            self.tries = 0;
+            STUCK.store(false, std::sync::atomic::Ordering::Relaxed);
+        }
         let every = Duration::from_millis(if self.doubtful() { 300 } else { 2000 });
         if self.at.elapsed() >= every && readable(hwnd) {
             let start = self.check.lock().is_ok_and(|mut c| !std::mem::replace(&mut c.running, true));
@@ -97,7 +142,12 @@ impl Watch {
                     let Ok(mut check) = check.lock() else { return };
                     check.running = false;
                     match shade {
-                        Some(shade) => check.verdict.read(shade, in_use(hwnd)),
+                        Some(shade) => {
+                            if check.read(monitor_on().then_some(shade), in_use(hwnd)) {
+                                RENEW_WINDOW.store(true, std::sync::atomic::Ordering::Relaxed);
+                                ctx.request_repaint();
+                            }
+                        }
                         None => check.verdict.last = None,
                     }
                     if check.verdict.misses > 0 {
@@ -115,6 +165,31 @@ impl Watch {
             gl.clear_color(shade, shade, shade, 1.0);
             gl.clear(glow::COLOR_BUFFER_BIT);
         }
+    }
+}
+
+// (Not in `winapi`.)
+#[link(name = "user32")]
+extern "system" {
+    fn GetDisplayConfigBufferSizes(flags: u32, paths: *mut u32, modes: *mut u32) -> i32;
+    fn QueryDisplayConfig(flags: u32, paths: *mut u32, path: *mut wingdi::DISPLAYCONFIG_PATH_INFO, modes: *mut u32, mode: *mut wingdi::DISPLAYCONFIG_MODE_INFO, topology: *mut u32) -> i32;
+}
+
+/// Without a monitor (switched off, on DisplayPort) Windows keeps a made-up one in
+/// its place, and no window's picture moves until it is back.
+fn monitor_on() -> bool {
+    const FORCED: u32 = wingdi::DISPLAYCONFIG_TARGET_FORCED_AVAILABILITY_SYSTEM;
+    let (mut paths, mut modes) = (0, 0);
+    // SAFETY: the buffers are as long as Windows is told.
+    unsafe {
+        if GetDisplayConfigBufferSizes(wingdi::QDC_ONLY_ACTIVE_PATHS, &mut paths, &mut modes) != 0 {
+            return true;
+        }
+        let mut path = vec![std::mem::zeroed::<wingdi::DISPLAYCONFIG_PATH_INFO>(); paths as usize];
+        let mut mode = vec![std::mem::zeroed::<wingdi::DISPLAYCONFIG_MODE_INFO>(); modes as usize];
+        let asked = QueryDisplayConfig(wingdi::QDC_ONLY_ACTIVE_PATHS, &mut paths, path.as_mut_ptr(), &mut modes, mode.as_mut_ptr(), std::ptr::null_mut());
+        path.truncate(paths as usize);
+        asked != 0 || path.iter().any(|p| p.targetInfo.statusFlags & FORCED == 0)
     }
 }
 
@@ -236,4 +311,35 @@ fn a_picture_that_stops_following_is_frozen_but_one_never_read_is_not() {
         v.read(24, true);
     }
     assert_eq!(v.misses, MISSES);
+}
+
+#[test]
+fn a_window_opened_without_a_monitor_is_renewed_once_when_it_is_back() {
+    let mut c = Check::default();
+    assert!(!c.read(Some(0), true), "a monitor all along");
+    assert!(!c.read(None, true));
+    assert!(c.read(Some(0), false));
+    assert!(!c.read(Some(0), false), "once");
+    c.read(Some(24), false);
+    c.read(None, false);
+    assert!(!c.read(Some(24), false), "it had a picture before");
+}
+
+#[test]
+fn a_new_window_that_never_shows_a_picture_is_replaced_too() {
+    let mut w = Watch::default();
+    for tries in 1..=TRIES + 1 {
+        w.check.lock().unwrap().verdict.misses = 30;
+        w = w.next();
+        assert_eq!(w.tries, tries);
+        let mut c = w.check.lock().unwrap();
+        for _ in 0..=MISSES {
+            c.verdict.read(0, true);
+        }
+        assert_eq!(c.verdict.misses, MISSES);
+    }
+    assert!(STUCK.load(std::sync::atomic::Ordering::Relaxed));
+    assert!(!w.frozen(), "no longer at once");
+    w.check.lock().unwrap().verdict.misses = 0;
+    assert_eq!(w.next().tries, 0, "asked for");
 }

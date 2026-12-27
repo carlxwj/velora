@@ -16,9 +16,8 @@ use eframe::egui::{self, pos2, vec2, Align2, Color32, FontId, Order, Rect, Sense
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
-/// Heights of the panel: playing, and the one-line "nothing playing" form.
+/// The panel's height.
 const FULL: f32 = 112.0;
-const SHORT: f32 = 56.0;
 const GREEN: Color32 = Color32::from_rgb(0x1d, 0xb9, 0x54);
 
 const PLAY: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24"><path fill="currentColor" d="M23.28 12C23.28 12.56 22.99 13.07 22.51 13.36L8 22.24C7.51 22.54 6.88 22.55 6.37 22.27C5.87 21.99 5.56 21.45 5.55 20.88V3.12C5.56 2.55 5.87 2.01 6.37 1.73C6.88 1.45 7.51 1.46 8 1.76L22.51 10.64C22.99 10.93 23.28 11.44 23.28 12Z"/></svg>"#;
@@ -235,13 +234,10 @@ impl Velora {
         self.rencord.enabled(rencord::plugins::spotify_controls::ID).is_some()
     }
 
-    /// The controller's height in the panel stack (0 while switched off).
+    /// The controller's height in the panel stack (0 while switched off, or
+    /// with no music: it comes up by itself once some plays).
     pub fn spotify_panel_height(&self) -> f32 {
-        match (self.spotify_on(), self.spotify_panel.app_shown || self.spotify_panel.now.is_some()) {
-            (false, _) => 0.0,
-            (true, true) => FULL,
-            (true, false) => SHORT,
-        }
+        if self.spotify_on() && (self.spotify_panel.app_shown || self.spotify_panel.now.is_some()) { FULL } else { 0.0 }
     }
 
     /// Ask Spotify what's playing every few seconds while it plays (less
@@ -329,10 +325,7 @@ impl Velora {
         let mut act: Option<Sp> = None;
         let mut toggle_list = false;
         let sp = &self.spotify_panel;
-        let Some((p, brand, can)) = sp.shown() else {
-            self.spotify_idle_ui(ui, rect, t);
-            return;
-        };
+        let Some((p, brand, can)) = sp.shown() else { return };
         let (color, spotify) = (brand.color, brand.name == "Spotify");
 
         // ---- cover, title, artists, playlists ----
@@ -527,48 +520,6 @@ impl Velora {
             self.spotify_panel.volume_open = false;
         }
         send.filter(|v| *v != volume)
-    }
-
-    /// Nothing is playing (or Spotify can't be reached): say so, and offer to
-    /// start it on this PC.
-    fn spotify_idle_ui(&mut self, ui: &mut Ui, rect: Rect, t: &Theme) {
-        let sp = &self.spotify_panel;
-        let logo = Rect::from_center_size(pos2(rect.left() + 24.0, rect.center().y), vec2(24.0, 24.0));
-        egui::Image::new(super::add_server::tinted_svg("sp-logo", SPOTIFY, GREEN)).paint_at(ui, logo);
-        let (title, sub) = match (&sp.error, sp.asked) {
-            (Some(e), _) => ("Spotify", crate::i18n::tr(e).to_string()),
-            (None, None) => ("Spotify", crate::i18n::tr("Connecting…").to_string()),
-            (None, Some(_)) => (crate::i18n::tr("Nothing playing"), crate::i18n::tr("Play something in Spotify, Deezer or Apple Music.").to_string()),
-        };
-        let pc = sp.devices.iter().find(|d| d.kind.eq_ignore_ascii_case("computer")).cloned();
-        let button_w = if sp.error.is_none() { 92.0 } else { 0.0 };
-        let clip = ui.painter_at(Rect::from_min_max(pos2(logo.right() + 10.0, rect.top()), pos2(rect.right() - button_w - 12.0, rect.bottom())));
-        let room = clip.clip_rect().width();
-        let shown = super::elide_text_emoji(ui, title, &bold_font(14.0), room);
-        clip.text(pos2(logo.right() + 10.0, rect.center().y - 9.0), Align2::LEFT_CENTER, shown, bold_font(14.0), t.header_primary);
-        let shown = super::elide_text_emoji(ui, &sub, &FontId::proportional(12.0), room);
-        clip.text(pos2(logo.right() + 10.0, rect.center().y + 9.0), Align2::LEFT_CENTER, shown, FontId::proportional(12.0), t.text_muted);
-        if !sub.is_empty() && sub.len() > 40 {
-            ui.interact(rect, egui::Id::new("spotify_idle_tip"), Sense::hover()).on_hover_text(sub);
-        }
-        if sp.error.is_some() {
-            return;
-        }
-        let b = Rect::from_min_size(pos2(rect.right() - button_w - 8.0, rect.center().y - 14.0), vec2(button_w, 28.0));
-        let resp = ui.interact(b, egui::Id::new("spotify_idle_button"), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
-        ui.painter().rect_filled(b, 6.0, if resp.hovered() { crate::style::overlay(0.2) } else { crate::style::overlay(0.12) });
-        let (label, tip) = match &pc {
-            Some(d) => (crate::i18n::tr("Use this PC"), crate::i18n::trf("Play on {name}", &[("name", &d.name)])),
-            None => (crate::i18n::tr("Playlists"), crate::i18n::tr("Your playlists").to_string()),
-        };
-        ui.painter().text(b.center(), Align2::CENTER_CENTER, label, crate::style::medium(13.0), t.header_primary);
-        if resp.on_hover_text(tip).clicked() {
-            match pc {
-                Some(d) => self.spotify_do(Sp::Transfer(d.id)),
-                None => self.toggle_spotify_playlists(),
-            }
-        }
-        self.spotify_playlists_ui(ui.ctx(), rect, t);
     }
 
     fn toggle_spotify_playlists(&mut self) {

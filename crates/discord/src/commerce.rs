@@ -229,6 +229,59 @@ impl Quest {
 #[serde(default)]
 pub struct Shop {
     pub categories: Vec<ShopCategory>,
+    /// What a tab's page is made of, from top to bottom.
+    #[serde(rename = "shop_blocks", deserialize_with = "readable")]
+    pub blocks: Vec<ShopBlock>,
+}
+
+/// Which of the Shop's lists to read.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ShopPart {
+    /// The Featured tab: its blocks and the collections they show.
+    Home,
+    /// The Orbs Shop tab.
+    Orbs,
+    /// Every collection with all its products (3 MB).
+    Catalog,
+}
+
+/// A block of a tab's page.
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(default)]
+pub struct ShopBlock {
+    /// 0 hero, 2 feed, 3 wide banner, 4 shelf.
+    #[serde(rename = "type")]
+    pub kind: u32,
+    pub name: Option<String>,
+    pub title: Option<String>,
+    pub summary: Option<String>,
+    pub body: Option<String>,
+    pub button_text: Option<String>,
+    pub category_sku_id: Option<Id>,
+    pub hero_banner_url: Option<String>,
+    pub hero_logo_url: Option<String>,
+    pub logo_url: Option<String>,
+    pub wide_banner_url: Option<String>,
+    pub banner_display_config: Option<ShopDisplay>,
+    pub logo_display_config: Option<ShopDisplay>,
+    pub ranked_sku_ids: Option<Vec<Id>>,
+    pub sorted_sku_ids: Option<ShopRanking>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(default)]
+pub struct ShopDisplay {
+    /// A CSS `linear-gradient(…)`.
+    pub background_style: Option<String>,
+    pub desktop_max_height: Option<f32>,
+}
+
+/// The feed's products in Discord's orders.
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(default)]
+pub struct ShopRanking {
+    pub popular: Option<Vec<Id>>,
+    pub recommended: Option<Vec<Id>>,
 }
 
 #[derive(Clone, Debug, Default, Deserialize)]
@@ -240,6 +293,8 @@ pub struct ShopCategory {
     pub hero_banner_url: Option<String>,
     pub hero_logo_url: Option<String>,
     pub catalog_banner_url: Option<String>,
+    /// What goes behind a product's preview, in its dialog.
+    pub pdp_bg_url: Option<String>,
     pub products: Vec<ShopProduct>,
 }
 
@@ -264,10 +319,21 @@ pub struct ShopProduct {
     /// A variant's colour: its name, and "#RRGGBB".
     pub variant_label: Option<String>,
     pub variant_value: Option<String>,
+    /// The badge on its card ("Limited").
+    pub badge_override: Option<String>,
+    pub preview_assets: Option<PreviewAssets>,
 }
 
-/// The products that can be read: one odd entry mustn't lose the Shop.
-fn readable<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<ShopProduct>, D::Error> {
+/// A bundle's picture, ready made: what's in it, and what goes behind.
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(default)]
+pub struct PreviewAssets {
+    pub fg_static: Option<String>,
+    pub bg_static: Option<String>,
+}
+
+/// The entries that can be read: one odd one mustn't lose the Shop.
+fn readable<'de, D: serde::Deserializer<'de>, T: serde::de::DeserializeOwned>(d: D) -> Result<Vec<T>, D::Error> {
     let list = Option::<Vec<serde_json::Value>>::deserialize(d)?.unwrap_or_default();
     Ok(list.into_iter().filter_map(|v| serde_json::from_value(v).ok()).collect())
 }
@@ -282,6 +348,12 @@ pub struct ShopItem {
     pub label: Option<String>,
     #[serde(rename = "thumbnailPreviewSrc")]
     pub thumbnail: Option<String>,
+    /// A profile frame's pictures, and the card they're drawn for.
+    pub layers: serde_json::Value,
+    pub inner_width: Option<f32>,
+    pub overflow_top: Option<f32>,
+    pub overflow_bottom: Option<f32>,
+    pub overflow_horizontal: Option<f32>,
 }
 
 #[derive(Clone, Debug, Default, Deserialize)]
@@ -374,7 +446,7 @@ impl ShopProduct {
         self.price("4")
     }
 
-    /// What a bundle takes off its products' prices, in whole percent.
+    /// What a bundle takes off its products' prices, in whole percent (rounded, as Discord does).
     pub fn bundle_discount(&self) -> Option<u32> {
         let price = self.regular_price()?;
         let apart: Vec<Money> = self.bundled_products.as_array()?.iter().map(|p| ShopProduct::deserialize(p).ok()?.regular_price().cloned()).collect::<Option<_>>()?;
@@ -382,7 +454,7 @@ impl ShopProduct {
             return None;
         }
         let sum: u64 = apart.iter().map(|m| m.amount).sum();
-        (sum > price.amount).then(|| ((sum - price.amount) * 100 / sum) as u32).filter(|p| *p > 0)
+        (sum > price.amount).then(|| ((sum - price.amount) as f64 * 100.0 / sum as f64).round() as u32).filter(|p| *p > 0)
     }
 
     /// Picture to show on the card: decoration, nameplate or effect art.
@@ -458,6 +530,18 @@ mod tests {
         assert_eq!((p.shown(0).swatch(), p.shown(1).swatch()), (Some([255, 0, 16]), None));
         let plain: ShopProduct = serde_json::from_value(serde_json::json!({ "sku_id": "4", "variants": null })).unwrap();
         assert_eq!(plain.shown(1).sku_id, Id(4));
+    }
+
+    #[test]
+    fn the_shop_keeps_the_blocks_it_can_read() {
+        let s: Shop = serde_json::from_value(serde_json::json!({ "categories": [], "shop_blocks": [
+            { "type": 0, "name": "Halo", "summary": null, "logo_display_config": { "background_style": null, "desktop_max_height": 120 }, "ranked_sku_ids": ["7", "8"] },
+            { "type": "odd" },
+            { "type": 2, "ranked_sku_ids": null, "sorted_sku_ids": { "popular": ["9"], "recommended": null } },
+        ] })).unwrap();
+        assert_eq!(s.blocks.len(), 2);
+        assert_eq!((s.blocks[0].ranked_sku_ids.as_deref(), s.blocks[1].sorted_sku_ids.as_ref().unwrap().popular.as_deref()), (Some(&[Id(7), Id(8)][..]), Some(&[Id(9)][..])));
+        assert!(serde_json::from_value::<Shop>(serde_json::json!({ "categories": [] })).unwrap().blocks.is_empty());
     }
 
     #[test]

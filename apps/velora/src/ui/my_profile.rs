@@ -12,6 +12,7 @@ use super::*;
 use crate::features::StorePage;
 use crate::style::{medium, Theme};
 use crate::ui::profile_editor::{pick_picture, Picture, Tile};
+use crate::ui::shop::Shopper;
 use discord::commerce::ShopProduct;
 use reqwest::Method;
 use serde_json::{json, Value};
@@ -25,7 +26,7 @@ const WISH_EDIT: &str = "mp:wish-edit";
 const AVATARS: &str = "mp:avatars";
 const SUGGESTED: &str = "mp:suggested";
 const FEATURED: &str = "mp:featured";
-const TAB_WISHLIST: u8 = 5;
+pub(in crate::ui) const TAB_WISHLIST: u8 = 5;
 
 /// The game widgets: their type, title and how many games each takes.
 const GAME_WIDGETS: [(&str, &str, usize); 4] = [("favorite_games", "Favorite Game", 1), ("played_games", "Games I Like", 20), ("current_games", "Games in Rotation", 5), ("want_to_play_games", "Want to Play", 20)];
@@ -515,12 +516,12 @@ impl Velora {
         let asked = egui::Id::new("my_profile_shop_asked");
         if self.shop.is_none() && !ui.data(|d| d.get_temp::<bool>(asked).unwrap_or(false)) {
             ui.data_mut(|d| d.insert_temp(asked, true));
-            self.backend.send(crate::backend::Command::FetchShop);
+            self.fetch_shop();
         }
         let Some(me) = self.store.me.clone() else { return };
         let nitro = self.has_nitro();
-        let shop: Vec<&ShopProduct> = match &self.shop {
-            Some(Ok(s)) => s.categories.iter().flat_map(|c| &c.products).collect(),
+        let shop: Vec<&ShopProduct> = match [&self.shop_catalog, &self.shop].into_iter().flatten().find_map(|s| s.as_ref().ok()) {
+            Some(s) => s.categories.iter().flat_map(|c| &c.products).collect(),
             _ => Vec::new(),
         };
         let items = match self.api_results.get(WISHLIST) {
@@ -549,7 +550,7 @@ impl Velora {
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 12.0;
                     for p in row {
-                        let at = ui.scope(|ui| crate::ui::store::product_card(ui, t, p, w, &me, nitro));
+                        let at = ui.scope(|ui| crate::ui::shop::product_card(ui, t, p, w, &Shopper { me: &me, nitro, orbs: None }));
                         let id = egui::Id::new(("wish", mine, p.sku_id));
                         let (glyph, tip) = if mine { (icon::CLOSE, "Remove from Wishlist") } else { (icon::ADD, "Add to Wishlist") };
                         if corner_button(ui, t, at.response.rect, id, glyph, crate::i18n::tr(tip)) {

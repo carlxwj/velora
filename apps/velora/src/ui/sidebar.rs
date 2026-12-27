@@ -3594,7 +3594,8 @@ impl Velora {
         let sub = match &self.conn {
             ConnState::Online => match &self.store.my_custom {
                 Some(cs) if !cs.text.is_empty() => cs.text.clone(),
-                _ => crate::ui::status_label(&status).to_string(),
+                // (Discord names the account here; the dot says the status.)
+                _ => me.as_ref().map_or_else(|| crate::ui::status_label(&status).to_string(), |m| crate::streamer::username(m).to_string()),
             },
             ConnState::Connecting => crate::i18n::tr("Connecting…").into(),
             ConnState::Reconnecting(_) => crate::i18n::tr("Reconnecting…").into(),
@@ -3663,7 +3664,7 @@ impl Velora {
         let sub_y = cy + 9.0;
         let small = crate::style::medium(12.0);
         let left = av.right() + 8.0;
-        let showing_username = me.is_some() && resp.hovered();
+        let showing_username = resp.hovered() && me.as_ref().is_some_and(|m| doing.is_some() || status_emoji.is_some() || crate::streamer::username(m) != sub.as_str());
         let rolled = if super::motion::enabled() {
             ui.ctx().animate_bool_with_time_and_easing(ui.id().with("panel_account_line"), showing_username, 0.22, super::motion::ease)
         } else {

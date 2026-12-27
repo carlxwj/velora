@@ -16,7 +16,7 @@ mod frozen;
 mod glow_integration;
 
 #[cfg(all(feature = "glow", target_os = "windows"))]
-pub use frozen::{DROP_FRAMES, RENEW_WINDOW};
+pub use frozen::{DROP_FRAMES, RENEW_WINDOW, STUCK};
 
 #[cfg(feature = "glow")]
 pub use glow_integration::DISPLAY_HZ;

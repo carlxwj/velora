@@ -53,10 +53,17 @@ fn with_event_loop<R>(
     })
 }
 
+/// Velora: how long a redraw asked for may take before the frame runs without it.
+const UNPAINTED: std::time::Duration = std::time::Duration::from_millis(500);
+
 /// Wraps a [`WinitApp`] to implement [`ApplicationHandler`]. This handles redrawing, exit states, and
 /// some events, but otherwise forwards events to the [`WinitApp`].
 struct WinitAppWrapper<T: WinitApp> {
     windows_next_repaint_times: HashMap<WindowId, Instant>,
+    /// Velora: redraws asked for that haven't come, since when. With the monitor
+    /// off (DisplayPort drops it), Windows sends none until it is back, and the app
+    /// stood still with it: no notifications, no sounds. See [`UNPAINTED`].
+    asked: HashMap<WindowId, Instant>,
     winit_app: T,
     return_result: Result<(), crate::Error>,
     run_and_return: bool,
@@ -66,6 +73,7 @@ impl<T: WinitApp> WinitAppWrapper<T> {
     fn new(winit_app: T, run_and_return: bool) -> Self {
         Self {
             windows_next_repaint_times: HashMap::default(),
+            asked: HashMap::default(),
             winit_app,
             return_result: Ok(()),
             run_and_return,
@@ -160,13 +168,15 @@ impl<T: WinitApp> WinitAppWrapper<T> {
                 if let Some(window) = self.winit_app.window(*window_id) {
                     log::trace!("request_redraw for {window_id:?}");
                     window.request_redraw();
+                    self.asked.entry(window.id()).or_insert(now);
                 } else {
                     log::trace!("No window found for {window_id:?}");
                 }
                 false
             });
 
-        let next_repaint_time = self.windows_next_repaint_times.values().min().copied();
+        let unpainted = self.asked.values().min().map(|at| *at + UNPAINTED);
+        let next_repaint_time = self.windows_next_repaint_times.values().copied().chain(unpainted).min();
         if let Some(next_repaint_time) = next_repaint_time {
             event_loop.set_control_flow(ControlFlow::WaitUntil(next_repaint_time));
         };
@@ -266,6 +276,15 @@ impl<T: WinitApp> ApplicationHandler<UserEvent> for WinitAppWrapper<T> {
         }
 
         self.check_redraw_requests(event_loop);
+
+        let late: Vec<WindowId> = self.asked.iter().filter(|(_, at)| at.elapsed() >= UNPAINTED).map(|(id, _)| *id).collect();
+        for window_id in late {
+            self.asked.remove(&window_id);
+            event_loop_context::with_event_loop_context(event_loop, || {
+                let event_result = self.winit_app.run_ui_and_paint(event_loop, window_id);
+                self.handle_event_result(event_loop, event_result);
+            });
+        }
     }
 
     fn window_event(
@@ -280,6 +299,7 @@ impl<T: WinitApp> ApplicationHandler<UserEvent> for WinitAppWrapper<T> {
         event_loop_context::with_event_loop_context(event_loop, move || {
             let event_result = match event {
                 winit::event::WindowEvent::RedrawRequested => {
+                    self.asked.remove(&window_id);
                     self.winit_app.run_ui_and_paint(event_loop, window_id)
                 }
                 _ => self.winit_app.window_event(event_loop, window_id, event),

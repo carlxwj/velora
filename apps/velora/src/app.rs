@@ -631,7 +631,10 @@ pub struct Velora {
     pub orbs: Option<u64>,
     /// Quests page: "Claimed Quests" tab instead of "All Quests".
     pub quests_claimed_tab: bool,
+    /// The Shop's Featured tab, its Orbs tab, and everything it sells.
     pub shop: Option<Result<discord::commerce::Shop, String>>,
+    pub shop_orbs: Option<Result<discord::commerce::Shop, String>>,
+    pub shop_catalog: Option<Result<discord::commerce::Shop, String>>,
     /// Your subscriptions, as `ui::nitro` last loaded them (Nitro Home,
     /// and whether custom emoji are yours to use).
     pub nitro: Option<Result<Vec<discord::commerce::Subscription>, String>>,
@@ -1174,6 +1177,8 @@ impl Velora {
             orbs: None,
             quests_claimed_tab: false,
             shop: None,
+            shop_orbs: None,
+            shop_catalog: None,
             nitro: None,
             nitro_perk_sync: None,
             quest_video: None,
@@ -1903,7 +1908,7 @@ impl Velora {
         self.dismissed_calls.clear();
         self.gif_trending = None;
         self.quests = None;
-        self.shop = None;
+        (self.shop, self.shop_orbs, self.shop_catalog) = (None, None, None);
         self.nitro = None;
         self.nitro_perk_sync = None;
         self.orbs = None;
@@ -2386,14 +2391,21 @@ impl Velora {
                 Err(e) if !matches!(self.quests, Some(Ok(_))) => self.quests = Some(Err(e)),
                 Err(e) => log::warn!("quests: {e}"),
             },
-            // (Couldn't be read again: the one there stays.)
-            Event::Shop(Err(_)) if matches!(self.shop, Some(Ok(_))) => {}
-            Event::Shop(result) => {
+            Event::Shop(part, result) => {
+                use discord::commerce::ShopPart;
                 if let Ok(s) = &result {
                     let products = || s.categories.iter().flat_map(|c| &c.products);
-                    log::info!("shop: {} products, {} in several colours", products().count(), products().filter(|p| !p.variants.is_empty()).count());
+                    log::info!("shop {part:?}: {} products, {} in several colours", products().count(), products().filter(|p| !p.variants.is_empty()).count());
                 }
-                self.shop = Some(result);
+                let kept = match part {
+                    ShopPart::Home => &mut self.shop,
+                    ShopPart::Orbs => &mut self.shop_orbs,
+                    ShopPart::Catalog => &mut self.shop_catalog,
+                };
+                // (Couldn't be read again: the one there stays.)
+                if result.is_ok() || !matches!(kept, Some(Ok(_))) {
+                    *kept = Some(result);
+                }
             }
             Event::Voice(gen, e) => self.on_voice_event(gen, e),
             Event::Camera(result) => self.on_camera(result),
@@ -5560,6 +5572,13 @@ impl Velora {
         if self.see_through {
             eframe::layer_window(self.hwnd);
         }
+        // Windows shows none of this process's pictures any more: a new one takes
+        // over (after the call, which would end).
+        #[cfg(windows)]
+        if self.voice.is_none() && eframe::STUCK.swap(false, std::sync::atomic::Ordering::Relaxed) {
+            log::warn!("window: new ones stay blank too, restarting");
+            self.restart(ctx);
+        }
         // Windows' own window buttons would show through Velora's title
         // bar (see `backdrop::window_menu`), from the frame it turns
         // see-through. With Windows' title bar they are the buttons, and
@@ -6120,9 +6139,9 @@ fn dev_input(ctx: &egui::Context, raw: &mut egui::RawInput) {
             }
             q.push(format!("down {x1} {y1}"));
         }
-        // `freeze`: the picture stays as it is until the window is replaced.
+        // `freeze [n]`: the picture stays as it is until the window is replaced (n times).
         #[cfg(windows)]
-        ("freeze", _) => eframe::DROP_FRAMES.store(true, std::sync::atomic::Ordering::Relaxed),
+        ("freeze", n) => eframe::DROP_FRAMES.store(n.first().map_or(1, |n| *n as u8), std::sync::atomic::Ordering::Relaxed),
         ("down", [x, y, ..]) => {
             let pos = egui::pos2(*x, *y);
             raw.events.push(egui::Event::PointerMoved(pos));

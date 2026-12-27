@@ -105,7 +105,7 @@ The installer isn't signed with a paid certificate, so SmartScreen may show "Win
 choose **More info → Run anyway**, you can compare the file with the `.sha256` beside it:
 
 ```powershell
-Get-FileHash .\VeloraSetup-1.1.0.exe
+Get-FileHash .\VeloraSetup-1.2.0.exe
 ```
 
 **Linux and macOS:** RustCord's support for them is still in the code, but no Velora build has been tested there.

@@ -1424,12 +1424,12 @@ impl Velora {
         }
 
         section(ui, t, 2, "Account Status");
-        web(ui, t, "Age Group", "Some content and settings meant for adults are only available once Discord has confirmed that you're an adult.");
+        self.age_row(ui, t);
         self.standing_row(ui, t);
 
         section(ui, t, 3, "Family Centre");
         self.family_rows(ui, t);
-        if button_row(ui, t, "Set up Family Centre", "Connect with a parent or guardian so they can stay in the loop. Your messages stay private and you'll always see exactly what they see.", "Open on discord.com", ButtonKind::Secondary) {
+        if self.family_setup_row(ui, t) {
             self.open_discord(ui, "set up Family Centre");
         }
         ui.add_space(8.0);

@@ -763,7 +763,7 @@ impl Theme {
     /// Transparency): the dimmer text moves toward the brightest, the more
     /// the more see-through the panels are.
     pub fn over_anything(mut self) -> Self {
-        let (strong, k) = (self.header_primary, 0.25 + self.glass_clear * 0.5);
+        let (strong, k) = (self.header_primary, 0.15 + self.glass_clear * 0.25);
         for c in [&mut self.text_muted, &mut self.header_secondary, &mut self.interactive_normal, &mut self.interactive_muted, &mut self.channel_default] {
             *c = c.lerp_to_gamma(strong, k);
         }

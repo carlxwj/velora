@@ -670,9 +670,51 @@ fn chan(id: u64, kind: u8, name: &str, parent: Option<u64>, position: i32) -> Va
     })
 }
 
+/// Dev aid (`VELORA_DEV_CROWD=n`): n friends, a server of n members whose
+/// #general gets 50 messages a second, to measure a busy account.
+fn crowd() -> u64 {
+    static CROWD: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
+    *CROWD.get_or_init(|| crate::diagnostics::dev_var("VELORA_DEV_CROWD").ok().and_then(|v| v.parse().ok()).unwrap_or(0))
+}
+
+/// The first of the crowd's ids.
+const CROWD_IDS: u64 = 5_000_000;
+
+fn crowd_user(id: u64) -> Value {
+    let mut u = user(id);
+    u["username"] = json!(format!("crab{id}"));
+    u["global_name"] = json!(format!("Crab {}", id - CROWD_IDS));
+    u
+}
+
+fn crowd_presence(id: u64) -> Value {
+    let status = ["online", "idle", "dnd", "offline"][(id % 4) as usize];
+    let activities = if id % 3 == 0 && status != "offline" { json!([{ "type": 0, "name": "Marvel Rivals" }]) } else { json!([]) };
+    json!({ "user": { "id": id.to_string() }, "status": status, "activities": activities })
+}
+
+async fn crowd_script(em: Emitter, ids: Arc<IdGen>) {
+    for i in 0u64.. {
+        sleep(Duration::from_millis(20)).await;
+        let id = CROWD_IDS + i * 7919 % crowd();
+        let mut m = message(ids.next(), C_GENERAL, id, &format!("message {i} **gg** 🦀 https://example.com/{i} <@{ME}>"));
+        m["author"] = crowd_user(id);
+        dispatch(&em, "MESSAGE_CREATE", m);
+        dispatch(&em, "PRESENCE_UPDATE", crowd_presence(id));
+    }
+}
+
 /// The demo's READY, with the onboarding server when it's asked for.
 fn ready() -> Value {
     let mut v = demo_ready();
+    for id in CROWD_IDS..CROWD_IDS + crowd() {
+        let friend = json!({ "id": id.to_string(), "type": 1, "user": crowd_user(id) });
+        for (list, one) in [("relationships", friend), ("presences", crowd_presence(id))] {
+            if let Some(list) = v[list].as_array_mut() {
+                list.push(one);
+            }
+        }
+    }
     if onboarding_demo() {
         if let Some(guilds) = v["guilds"].as_array_mut() {
             guilds.push(onboarding_guild());
@@ -860,7 +902,7 @@ fn member_list(guild: u64) -> Value {
     } });
     let group = |id: String, count: u32| json!({ "group": { "id": id, "count": count } });
     let role = |i: usize| (if guild == G_RUST { ROLES[i].0 } else { ROLES[i].1 }).to_string();
-    let items = json!([
+    let mut items = json!([
         group(role(0), 1),
         member(FERRIS, "online", json!([{ "type": 4, "name": "Custom Status", "state": "rewriting it in Rust", "emoji": { "name": "🦀" } }])),
         group(role(1), 1),
@@ -872,8 +914,11 @@ fn member_list(guild: u64) -> Value {
         group("online".into(), 1),
         member(ME, "online", json!([{ "type": 4, "name": "Custom Status", "state": "rewriting it in Rust", "emoji": { "name": "🦀" } }])),
     ]);
+    if let Some(items) = items.as_array_mut() {
+        items.extend((CROWD_IDS..CROWD_IDS + crowd().min(88)).map(|id| json!({ "member": { "user": crowd_user(id), "roles": [], "presence": crowd_presence(id) } })));
+    }
     json!({
-        "guild_id": guild.to_string(), "id": "everyone", "member_count": 5, "online_count": 5,
+        "guild_id": guild.to_string(), "id": "everyone", "member_count": 5 + crowd(), "online_count": 5 + crowd(),
         "ops": [{ "op": "SYNC", "range": [0, 99], "items": items }],
     })
 }
@@ -1443,6 +1488,9 @@ pub async fn run(mut rx: UnboundedReceiver<Command>, em: Emitter) {
                 if !started {
                     started = true;
                     tokio::spawn(live_script(em.clone(), ids.clone(), state.clone()));
+                    if crowd() > 0 {
+                        tokio::spawn(crowd_script(em.clone(), ids.clone()));
+                    }
                     if crate::diagnostics::dev_var_os("VELORA_DEV_CALL").is_some() {
                         tokio::spawn(group_call(em.clone()));
                     }
@@ -1740,7 +1788,7 @@ pub async fn run(mut rx: UnboundedReceiver<Command>, em: Emitter) {
             Command::FetchQuests | Command::EnrollQuest { .. } => {
                 em.emit(Event::Quests(Err("Quests come from Discord, so they need a real account (this is the demo).".into())));
             }
-            Command::FetchShop => em.emit(Event::Shop(serde_json::from_value(shop()).map_err(|e| e.to_string()))),
+            Command::FetchShop(part) => em.emit(Event::Shop(part, serde_json::from_value(shop(part)).map_err(|e| e.to_string()))),
             // (No call audio in the demo: the sound stops here, decoded.)
             Command::VoiceMicSound { sound, .. } => log::info!("demo: a soundboard sound for the mic arrived ({} samples, {} ms)", sound.len(), sound.len() / 48),
             Command::VoiceMicApp { app, .. } => log::info!("demo: live application audio for the mic asked for {app:?}"),
@@ -1793,6 +1841,14 @@ pub async fn run(mut rx: UnboundedReceiver<Command>, em: Emitter) {
             }
             // Your own profile, as its editor's tabs ask for it.
             Command::Api { tag, path, .. } if path == format!("/users/{ME}/profile") => em.emit(Event::Api { tag, result: Ok(profile(ME, None)) }),
+            Command::Api { tag, path, .. } if path.starts_with("/shop/search") => {
+                let skus = if path.contains("&search=") { json!([]) } else { json!(["902", "910", "921"]) };
+                em.emit(Event::Api { tag, result: Ok(json!({ "skus": skus, "pagination": { "total": 60 } })) });
+            }
+            Command::Api { tag, path, .. } if path == "/partner-sdk/storefront-config" => {
+                em.emit(Event::Api { tag, result: Ok(json!({ "storefronts": [{ "application_id": "77", "collectibles_shop_navigation_enabled": true }] })) });
+            }
+            Command::Api { tag, path, .. } if path == "/applications/public?application_ids=77" => em.emit(Event::Api { tag, result: Ok(json!([{ "id": "77", "name": "Crab Simulator" }])) }),
             Command::Api { tag, path, .. } if path == "/wishlists/900" => {
                 let item = |sku: &str, name: &str| json!({ "sku_id": sku, "sku_name": name, "collectibles_item": { "type": 0, "sku_id": sku, "asset": "a_fed43ab12698df65902ba06727e20c0e" } });
                 em.emit(Event::Api { tag, result: Ok(json!({ "id": "900", "wishlist_items": [item("901", "Crab Crown"), item("902", "Borrowed Halo"), item("903", "Clippy's Paper Hat"), item("904", "Unsafe Spikes"), item("905", "Crate")] })) });
@@ -2172,16 +2228,36 @@ const DEMO_NOTES: &str = "# Parser notes
 
 Next: `match` arms and *nicer* messages.
 ";
-/// A small Shop: a product in one colour, one in three, one for Orbs.
-fn shop() -> Value {
+/// A small Shop: a product in one colour, one in three, one for Orbs, one of
+/// each other kind, and the blocks of a tab.
+fn shop(part: discord::commerce::ShopPart) -> Value {
+    use discord::commerce::ShopPart;
     let price = |amount: u32, currency: &str, exponent: u32| json!({ "0": { "country_prices": { "country_code": "FR", "prices": [{ "amount": amount, "currency": currency, "exponent": exponent }] } } });
     let item = |sku: &str| json!([{ "type": 0, "sku_id": sku, "asset": "a_fed43ab12698df65902ba06727e20c0e" }]);
     let colour = |sku: &str, label: &str, hex: &str| json!({ "sku_id": sku, "name": format!("Crab Crown ({label})"), "type": 0, "items": item(sku), "prices": price(599, "eur", 2), "variant_label": label, "variant_value": hex });
-    json!({ "categories": [{ "sku_id": "890", "name": "Crab Rave", "products": [
-        { "sku_id": "902", "name": "Borrowed Halo", "summary": "It has to be given back.", "type": 0, "items": item("902"), "prices": price(499, "eur", 2) },
-        { "sku_id": "910", "name": "Crab Crown", "type": 2000, "items": [], "variants": [colour("901", "Red", "#E0483E"), colour("911", "Blue", "#3E7BE0"), colour("912", "Gold", "#E0B23E")] },
-        { "sku_id": "903", "name": "Clippy's Paper Hat", "type": 0, "items": item("903"), "prices": price(4100, "discord_orb", 0) },
-    ] }] })
+    let mut products = vec![
+        json!({ "sku_id": "920", "name": "Crab Bundle With A Rather Long Name", "type": 1000, "items": [item("902")[0], item("903")[0]], "prices": price(899, "eur", 2), "bundled_products": [{ "sku_id": "902", "name": "Crab Hat", "prices": price(499, "eur", 2) }, { "prices": price(599, "eur", 2) }], "preview_assets": { "fg_static": "https://cdn.discordapp.com/media/v1/collectibles-shop/bundle-fg-static/1579650400896946267", "bg_static": "https://cdn.discordapp.com/media/v1/collectibles-shop/bundle-bg-static/1579650400896946267" } }),
+        json!({ "sku_id": "902", "name": "Borrowed Halo", "summary": "It has to be given back.", "type": 0, "badge_override": "Limited", "items": item("902"), "prices": price(499, "eur", 2) }),
+        json!({ "sku_id": "910", "name": "Crab Crown", "type": 2000, "items": [], "variants": [colour("901", "Red", "#E0483E"), colour("911", "Blue", "#3E7BE0"), colour("912", "Gold", "#E0B23E")] }),
+        json!({ "sku_id": "903", "name": "Clippy's Paper Hat", "type": 0, "items": item("903"), "prices": price(4100, "discord_orb", 0) }),
+        json!({ "sku_id": "921", "name": "Crab Plate", "type": 2, "items": [{ "type": 2, "sku_id": "921", "asset": "nameplates/doctor_doom/1579645777821704276/" }], "prices": price(499, "eur", 2) }),
+        json!({ "sku_id": "1574570037417611376", "name": "Crab Frame", "type": 3, "items": [{ "type": 3, "sku_id": "1574570037417611376", "inner_width": 1200, "overflow_top": 298, "overflow_bottom": 211, "overflow_horizontal": 56, "layers": [{"id": "1574571369033633972", "type": "staple", "order": "front", "anchor": "top", "responsive": false}, {"id": "1574571372540207164", "type": "staple", "order": "front", "anchor": "bottom", "responsive": false}, {"id": "1574571378760359998", "type": "staple", "order": "back", "anchor": "top", "responsive": false}, {"id": "1574571383050997832", "type": "staple", "order": "back", "anchor": "bottom", "responsive": false}] }], "prices": price(1099, "eur", 2) }),
+        json!({ "sku_id": "923", "name": "Crab Mist", "type": 1, "items": [{ "type": 1, "sku_id": "923", "thumbnailPreviewSrc": "https://cdn.discordapp.com/media/v1/collectibles-shop/daaaa04e628302872b7b6d8a8f8d3390a4ea9ea377856913c7c699a3520169d8" }], "prices": price(699, "eur", 2) }),
+        json!({ "sku_id": "924", "name": "Nitro Credit: 3 Days", "type": 3000, "items": [], "prices": price(280, "discord_orb", 0) }),
+    ];
+    if part == ShopPart::Orbs {
+        products.retain(|p| p["prices"].to_string().contains("discord_orb"));
+    }
+    let skus: Vec<Value> = products.iter().map(|p| p["sku_id"].clone()).collect();
+    let hero = json!({ "type": 0, "name": "Crab Rave", "category_sku_id": "890", "hero_banner_url": "https://cdn.discordapp.com/media/v1/collectibles-shop/99fb67a3029f230e662a4cf11a20094ebd838f4330f63f9b10c432d6f19e8619", "banner_display_config": { "background_style": "linear-gradient(180deg, #14140D 0%, #3E4231 100%)" }, "ranked_sku_ids": skus });
+    let feed = json!({ "type": 2, "ranked_sku_ids": skus, "sorted_sku_ids": { "popular": skus, "recommended": skus } });
+    let blocks = match part {
+        ShopPart::Home => json!([hero, { "type": 4, "name": "Crab Rave", "category_sku_id": "890", "ranked_sku_ids": skus }, feed]),
+        ShopPart::Orbs => json!([hero, { "type": 3, "title": "What can I get with Orbs?", "body": "Crabs, mostly. Some of them wear hats, and one of them is a plate." }, feed]),
+        ShopPart::Catalog => Value::Null,
+    };
+    let blocks = if blocks.is_null() { json!([]) } else { blocks };
+    json!({ "categories": [{ "sku_id": "890", "name": "Crab Rave", "pdp_bg_url": "https://cdn.discordapp.com/media/v1/collectibles-shop/2c6ca80c63fdfb4b2086083ea257622ef85c3d4c6a457e5026a6568b34db193f", "catalog_banner_url": "https://cdn.discordapp.com/media/v1/collectibles-shop/2c6ca80c63fdfb4b2086083ea257622ef85c3d4c6a457e5026a6568b34db193f", "products": products }], "shop_blocks": blocks })
 }
 
 /// Discord's report questions for a server, shortened.

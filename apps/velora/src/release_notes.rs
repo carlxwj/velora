@@ -32,21 +32,27 @@ pub struct ReleaseNotes {
 }
 
 pub const NOTES: ReleaseNotes = ReleaseNotes {
-    version: "1.1.0",
+    version: "1.2.0",
     date: (2026, 12, 27),
     sections: &[
         Section {
             kind: Kind::New,
             changes: &[
-                ("Report a server, a message or a profile.", "Discord's own questions, answered inside Velora."),
-                ("A fuller shop.", "Colours to choose from, your wishlist, and a menu to copy or open a product's link."),
-                ("Family Center.", "Settings → Account shows the accounts linked to yours."),
+                ("A new shop.", "Featured, Browse with filters, the Orbs Shop and game shops, with a preview that reacts to the pointer."),
+                ("A page for each product.", "Click a card to try it on, see what a bundle contains and pick a colour."),
             ],
         },
         Section {
             kind: Kind::Improved,
             changes: &[
-                ("Pictures load much faster.", "What's on your screen comes first, in files several times smaller."),
+                ("Long friends lists are faster.", "With 3,000 friends, a frame takes 1.7 ms to prepare instead of 7.3."),
+            ],
+        },
+        Section {
+            kind: Kind::Fixed,
+            changes: &[
+                ("Quotes look right.", "Headings, lists and code keep their form inside a quote, and >>> works."),
+                ("No more empty window.", "Opened while the screen was off, it gets a new window when the screen is back."),
             ],
         },
     ],

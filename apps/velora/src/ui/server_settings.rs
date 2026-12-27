@@ -47,7 +47,7 @@ mod profile_page;
 // Mod View (beside the chat; it shares the permission list and the audit log's sentences).
 #[path = "mod_view.rs"]
 mod mod_view_page;
-pub(super) use mod_view_page::WIDTH as MOD_VIEW_WIDTH;
+pub(super) use mod_view_page::{SHIELD_USER, WIDTH as MOD_VIEW_WIDTH};
 pub(super) use forum_settings::{choice, ARCHIVE_CHOICES};
 pub(super) use community_pages::{nag_save_bar, save_bar as page_save_bar};
 use forum_settings::TagForm;

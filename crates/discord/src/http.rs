@@ -1588,9 +1588,14 @@ impl Http {
         Ok(())
     }
 
-    /// The collectibles Shop's home tab (featured categories and products).
-    pub async fn collectibles_shop(&self) -> Result<crate::commerce::Shop> {
-        let path = "/collectibles-shop?tab=home&include_bundles=true&include_dynamic_blocks=true&variants_return_style=2&skip_num_categories=0";
+    /// One of the collectibles Shop's lists.
+    pub async fn collectibles_shop(&self, part: crate::commerce::ShopPart) -> Result<crate::commerce::Shop> {
+        use crate::commerce::ShopPart;
+        let path = match part {
+            ShopPart::Home => "/collectibles-shop?tab=home&include_bundles=true&include_dynamic_blocks=true&variants_return_style=2&skip_num_categories=0",
+            ShopPart::Orbs => "/collectibles-shop?tab=orbs&include_bundles=true&include_dynamic_blocks=true&variants_return_style=2",
+            ShopPart::Catalog => "/collectibles-categories/v2?include_bundles=true&include_dynamic_blocks=true&variants_return_style=2",
+        };
         let v = self.request(Method::GET, path, None).await?;
         Ok(serde_json::from_value(v)?)
     }

@@ -167,7 +167,7 @@ pub enum Command {
     FetchQuests,
     /// Accept a quest (with its sealed traffic metadata), then refresh.
     EnrollQuest { quest: Id, sealed: Option<String> },
-    FetchShop,
+    FetchShop(discord::commerce::ShopPart),
     /// Ask the gateway to put you in (or take you out of: `channel` None) a
     /// voice channel: op 4.
     VoiceState { guild: Option<Id>, channel: Option<Id>, mute: bool, deaf: bool },
@@ -409,7 +409,7 @@ pub enum Event {
     Gifs { query: Option<String>, result: Result<Vec<discord::model::Gif>, String> },
     /// Quests and the Orbs balance (None if that call failed).
     Quests(Result<(discord::commerce::QuestList, Option<u64>), String>),
-    Shop(Result<discord::commerce::Shop, String>),
+    Shop(discord::commerce::ShopPart, Result<discord::commerce::Shop, String>),
     /// Answer to `Command::Api`.
     Api { tag: String, result: Result<serde_json::Value, String> },
     /// Something happened in the voice call (with its `VoiceConnect` generation).
@@ -1453,10 +1453,10 @@ async fn run(mut rx: UnboundedReceiver<Command>, base: Emitter) {
                     }
                 });
             }
-            Command::FetchShop => {
+            Command::FetchShop(part) => {
                 let (http, em) = (http.clone(), em.clone());
                 tokio::spawn(async move {
-                    em.emit(Event::Shop(http.collectibles_shop().await.map_err(|e| format!("{e:#}"))));
+                    em.emit(Event::Shop(part, http.collectibles_shop(part).await.map_err(|e| format!("{e:#}"))));
                 });
             }
             Command::VoiceState { guild, channel, mute, deaf } => {

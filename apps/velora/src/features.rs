@@ -1979,16 +1979,26 @@ impl Velora {
             StorePage::Quests => self.backend.send(Command::FetchQuests),
             // (Asked again every time: the one known shows meanwhile.)
             StorePage::Shop => {
-                if !matches!(self.shop, Some(Ok(_))) {
-                    self.shop = None;
-                }
-                self.backend.send(Command::FetchShop);
+                self.fetch_shop();
                 if self.orbs.is_none() {
                     // The Orbs balance comes with the quests.
                     self.backend.send(Command::FetchQuests);
                 }
             }
             StorePage::Nitro => self.load_nitro(),
+        }
+    }
+
+    /// Asks for the Shop: its Featured tab every time, the rest once.
+    pub(crate) fn fetch_shop(&mut self) {
+        use discord::commerce::ShopPart;
+        for (part, kept) in [(ShopPart::Home, &mut self.shop), (ShopPart::Orbs, &mut self.shop_orbs), (ShopPart::Catalog, &mut self.shop_catalog)] {
+            if !matches!(kept, Some(Ok(_))) {
+                *kept = None;
+            } else if part != ShopPart::Home {
+                continue;
+            }
+            self.backend.send(Command::FetchShop(part));
         }
     }
 

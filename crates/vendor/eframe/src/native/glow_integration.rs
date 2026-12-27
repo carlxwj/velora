@@ -873,7 +873,7 @@ impl<'app> GlowWinitRunning<'app> {
                 }
             }
             #[cfg(target_os = "windows")]
-            let present = viewport_id != ViewportId::ROOT || !super::frozen::DROP_FRAMES.load(std::sync::atomic::Ordering::Relaxed);
+            let present = viewport_id != ViewportId::ROOT || super::frozen::DROP_FRAMES.load(std::sync::atomic::Ordering::Relaxed) == 0;
             #[cfg(not(target_os = "windows"))]
             let present = true;
             let step = Instant::now();
@@ -1104,7 +1104,7 @@ impl<'app> GlowWinitApp<'app> {
         let Some(running) = &mut self.running else {
             return Ok(EventResult::Wait);
         };
-        running.watch = Default::default();
+        running.watch = running.watch.next();
         let (new_id, window, old, maximized) = {
             let mut glutin = running.glutin.borrow_mut();
             let glutin = &mut *glutin;
@@ -1145,7 +1145,10 @@ impl<'app> GlowWinitApp<'app> {
             glutin.resize(ViewportId::ROOT, window.inner_size());
             (window.id(), window, old, maximized)
         };
-        super::frozen::DROP_FRAMES.store(false, std::sync::atomic::Ordering::Relaxed);
+        {
+            use std::sync::atomic::Ordering::Relaxed;
+            let _ = super::frozen::DROP_FRAMES.fetch_update(Relaxed, Relaxed, |n| n.checked_sub(1));
+        }
         running.on_screen.remove(&ViewportId::ROOT);
         running.pace.remove(&ViewportId::ROOT);
         running.integration.frame.raw_window_handle = window.window_handle().map(|h| h.as_raw());

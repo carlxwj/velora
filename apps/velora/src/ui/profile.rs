@@ -2450,7 +2450,12 @@ impl Velora {
         // (A frame pokes out over the panel's edges.)
         let around = ui.painter().with_clip_rect(ui.ctx().screen_rect());
         around.extend(frame.back);
-        ui.painter().add(self.popout_shapes(card, user.id, None));
+        // (On glass the ring alone: fills there add up to a grey slab.)
+        ui.painter().add(if super::liquid::on() && self.card_theme(user.id, None).is_none() {
+            egui::Shape::rect_stroke(card, 8.0, Stroke::new(1.0_f32, crate::style::rgba(255, 255, 255, 20)))
+        } else {
+            self.popout_shapes(card, user.id, None)
+        });
         let mut actions = Vec::new();
         let mut full_profile = false;
         let mut view = None;

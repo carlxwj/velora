@@ -129,34 +129,56 @@ impl Velora {
     /// Frame `sku` around `card`, once every picture of it has come.
     /// `short_window`: at this window height Discord has no room for one.
     pub(super) fn profile_frame_shapes(&self, ctx: &egui::Context, card: Rect, sku: Option<Id>, short_window: f32) -> FrameShapes {
-        let mut out = FrameShapes::default();
+        let out = FrameShapes::default();
         let Some(sku) = sku.filter(|_| ctx.screen_rect().height() > short_window && card.is_positive()) else { return out };
         let Some(Ok(answer)) = self.api_results.get(&format!("frame:{sku}")) else { return out };
         let Some(product) = frame_of(answer) else { return out };
-        // Decoded as wide as it is on screen: at its own 1312 × 2528 one
-        // picture takes 13 MB, and a frame has up to six.
-        let px = (card.width() * (1.0 + 2.0 * product.overflow_horizontal / product.inner_width.max(1.0)) * ctx.pixels_per_point()).ceil() as u32;
-        let picture = |layer: &Layer| {
-            let uri = format!("https://cdn.discordapp.com/media/v1/collectibles-shop/{sku}/{}/static#fit={px}x1", layer.id);
-            match egui::Image::new(uri).load_for_size(ctx, card.size()) {
-                Ok(egui::load::TexturePoll::Ready { texture }) => Some(texture),
-                _ => None,
-            }
-        };
-        let layers: Vec<&Layer> = product.layers.iter().filter(|l| !l.responsive || card.aspect_ratio() < WIDE_CARD).collect();
-        let pictures: Vec<_> = layers.iter().filter_map(|l| picture(l)).collect();
-        let ready = !layers.is_empty() && pictures.len() == layers.len();
-        let shown = ctx.animate_bool_with_time(egui::Id::new(("profile_frame", sku.0, card.width() as i32)), ready, FADE_S);
-        if !ready {
-            return out;
-        }
-        let tint = Color32::WHITE.gamma_multiply(shown);
-        for (layer, picture) in layers.into_iter().zip(pictures) {
-            let into = if layer.order == Order::Back { &mut out.back } else { &mut out.front };
-            into.extend(places(&product, layer, picture.size, card).into_iter().map(|(rect, uv)| image(picture.id, rect, uv, tint)));
-        }
-        out
+        frame_shapes(ctx, sku, &product, card, card.aspect_ratio() < WIDE_CARD)
     }
+}
+
+/// The shop's frame `item` around `card`, as its card shows it, and how far
+/// it reaches past the card's (sides, top) in card widths.
+pub(super) fn shop_frame(item: &discord::commerce::ShopItem) -> Option<(impl Fn(&egui::Context, Rect) -> FrameShapes, Vec2)> {
+    let d = Product::default();
+    let product = Product {
+        inner_width: item.inner_width.unwrap_or(d.inner_width),
+        overflow_top: item.overflow_top.unwrap_or(d.overflow_top),
+        overflow_bottom: item.overflow_bottom.unwrap_or(d.overflow_bottom),
+        overflow_horizontal: item.overflow_horizontal.unwrap_or(d.overflow_horizontal),
+        layers: Vec::deserialize(&item.layers).ok()?,
+    };
+    let sku = item.sku_id;
+    let past = vec2(product.overflow_horizontal, product.overflow_top) / product.inner_width.max(1.0);
+    Some((move |ctx: &egui::Context, card| frame_shapes(ctx, sku, &product, card, false), past))
+}
+
+/// `product`'s pictures around `card`; `tall`: with those for a tall card only.
+fn frame_shapes(ctx: &egui::Context, sku: Id, product: &Product, card: Rect, tall: bool) -> FrameShapes {
+    let mut out = FrameShapes::default();
+    // Decoded as wide as it is on screen: at its own 1312 × 2528 one
+    // picture takes 13 MB, and a frame has up to six.
+    let px = (card.width() * (1.0 + 2.0 * product.overflow_horizontal / product.inner_width.max(1.0)) * ctx.pixels_per_point()).ceil() as u32;
+    let picture = |layer: &Layer| {
+        let uri = format!("https://cdn.discordapp.com/media/v1/collectibles-shop/{sku}/{}/static#fit={px}x1", layer.id);
+        match egui::Image::new(uri).load_for_size(ctx, card.size()) {
+            Ok(egui::load::TexturePoll::Ready { texture }) => Some(texture),
+            _ => None,
+        }
+    };
+    let layers: Vec<&Layer> = product.layers.iter().filter(|l| !l.responsive || tall).collect();
+    let pictures: Vec<_> = layers.iter().filter_map(|l| picture(l)).collect();
+    let ready = !layers.is_empty() && pictures.len() == layers.len();
+    let shown = ctx.animate_bool_with_time(egui::Id::new(("profile_frame", sku.0, card.width() as i32)), ready, FADE_S);
+    if !ready {
+        return out;
+    }
+    let tint = Color32::WHITE.gamma_multiply(shown);
+    for (layer, picture) in layers.into_iter().zip(pictures) {
+        let into = if layer.order == Order::Back { &mut out.back } else { &mut out.front };
+        into.extend(places(product, layer, picture.size, card).into_iter().map(|(rect, uv)| image(picture.id, rect, uv, tint)));
+    }
+    out
 }
 
 fn image(texture: TextureId, rect: Rect, uv: Rect, tint: Color32) -> Shape {
