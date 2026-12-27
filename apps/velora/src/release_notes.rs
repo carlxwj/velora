@@ -11,6 +11,7 @@
 /// The headings of Discord's change logs, each in its colour.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
+    #[allow(dead_code)] // (Not every release has one.)
     New,
     Improved,
     #[allow(dead_code)] // (Not every release has one.)
@@ -32,27 +33,22 @@ pub struct ReleaseNotes {
 }
 
 pub const NOTES: ReleaseNotes = ReleaseNotes {
-    version: "1.2.0",
+    version: "1.2.1",
     date: (2026, 12, 27),
     sections: &[
         Section {
-            kind: Kind::New,
-            changes: &[
-                ("A new shop.", "Featured, Browse with filters, the Orbs Shop and game shops, with a preview that reacts to the pointer."),
-                ("A page for each product.", "Click a card to try it on, see what a bundle contains and pick a colour."),
-            ],
-        },
-        Section {
             kind: Kind::Improved,
             changes: &[
-                ("Long friends lists are faster.", "With 3,000 friends, a frame takes 1.7 ms to prepare instead of 7.3."),
+                ("High Performance Mode is lighter.", "GIFs keep playing, and a busy channel uses 3% of a processor core instead of 57%."),
             ],
         },
         Section {
             kind: Kind::Fixed,
             changes: &[
-                ("Quotes look right.", "Headings, lists and code keep their form inside a quote, and >>> works."),
-                ("No more empty window.", "Opened while the screen was off, it gets a new window when the screen is back."),
+                ("Server profiles show.", "The picture, banner, decoration and nameplate someone set for one server appear there."),
+                ("Profile effects play in full.", "Their opening animation runs every time you open a profile."),
+                ("Discover fits narrow windows.", "The tabs no longer run under the search box."),
+                ("The idle moon is back.", "Do Not Disturb, offline and mobile have their shapes back too."),
             ],
         },
     ],

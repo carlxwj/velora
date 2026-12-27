@@ -2720,7 +2720,7 @@ pub fn theme_surface_color(ctx: &egui::Context, at: egui::Pos2, surface: Surface
 }
 
 impl Velora {
-    /// [`channel_icon`], or the ticked book of a server's rules channel.
+    /// [`channel_icon`], or the book of a server's rules channel.
     pub(crate) fn icon_of(&self, c: &discord::model::Channel) -> &'static str {
         let rules = c.guild_id.and_then(|g| self.store.guilds.get(&g)).and_then(|g| g.guild.rules_channel_id);
         if rules == Some(c.id) { crate::style::icon::RULES } else { channel_icon(c.kind) }
@@ -3335,9 +3335,10 @@ pub fn paint_icon(painter: &egui::Painter, rect: Rect, glyph: &str, color: Color
 
 /// [`paint_icon`] for a channel's icon.
 pub fn paint_channel_icon(ui: &Ui, rect: Rect, glyph: &str, color: Color32) {
-    const BOOK: &str = "M15 2a3 3 0 0 1 3 3v12H5.5a1.5 1.5 0 0 0 0 3h14a.5.5 0 0 0 .5-.5V5h1a1 1 0 0 1 1 1v15a1 1 0 0 1-1 1H5a3 3 0 0 1-3-3V5a3 3 0 0 1 3-3h10Zm-.3 5.7a1 1 0 0 0-1.4-1.4L9 10.58l-2.3-2.3a1 1 0 0 0-1.4 1.42l3 3a1 1 0 0 0 1.4 0l5-5Z";
+    // Phosphor's "book-bookmark", filled.
+    const BOOK: &str = "M208,24H72A32,32,0,0,0,40,56V224a8,8,0,0,0,8,8H192a8,8,0,0,0,0-16H56a16,16,0,0,1,16-16H208a8,8,0,0,0,8-8V32A8,8,0,0,0,208,24Zm-24,96-25.61-19.2a4,4,0,0,0-4.8,0L128,120V40h56Z";
     if glyph == crate::style::icon::RULES {
-        egui::Image::new(settings_icons::shape("channel-rules", "0 0 24 24", &[(true, BOOK)], color)).paint_at(ui, rect);
+        egui::Image::new(settings_icons::shape("channel-rules", "0 0 256 256", &[(true, BOOK)], color)).paint_at(ui, rect);
     } else {
         paint_icon(ui.painter(), rect, glyph, color);
     }
