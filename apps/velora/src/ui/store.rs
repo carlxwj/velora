@@ -469,21 +469,37 @@ fn gift_button(ui: &mut Ui, t: &Theme, r: Rect, id: &str) -> egui::Response {
 
 /// The "Introducing Discord Orbs" banner at the top of Quests.
 fn orbs_banner(ui: &mut Ui, t: &Theme) -> Option<StoreAction> {
+    use super::button::{Button, Look};
     let mut action = None;
     let w = ui.available_width();
-    let (rect, _) = ui.allocate_exact_size(vec2(w, 190.0), Sense::hover());
+    let (rect, _) = ui.allocate_exact_size(vec2(w, (w * 0.4).clamp(300.0, 500.0)), Sense::hover());
     hgradient_rrect(ui.painter(), rect, 12.0, Color32::from_rgb(0x0b, 0x0c, 0x1e), Color32::from_rgb(0x2a, 0x1f, 0x6e));
     super::paint_cover_at(ui, rect, ORBS_ART, egui::Rounding::same(12.0), vec2(1.0, 0.5));
-    let x = rect.left() + 28.0;
-    ui.painter().text(pos2(x, rect.top() + 48.0), Align2::LEFT_CENTER, crate::i18n::tr("INTRODUCING"), bold_font(30.0), Color32::WHITE);
-    ui.painter().text(pos2(x, rect.top() + 84.0), Align2::LEFT_CENTER, "DISCORD ORBS", bold_font(30.0), Color32::WHITE);
-    ui.painter().text(pos2(x, rect.top() + 116.0), Align2::LEFT_CENTER, crate::i18n::tr("Reward Your Play. Earn through Quests. Spend in the Shop."), FontId::proportional(14.0), crate::style::rgba(255, 255, 255, 220));
-    let explore = super::button::Button::new(super::button::Look::OverlayPrimary, "Explore Orbs Shop");
-    let br = Rect::from_min_size(pos2(x, rect.top() + 134.0), vec2(explore.measure(ui), 40.0));
-    if explore.show_at(ui, t, br, egui::Id::new("orbs_shop")).clicked() {
+    // From the bottom up: the terms, the way to the shop, what Orbs are.
+    let (x, room) = (rect.left() + 32.0, w - 64.0);
+    let mut y = rect.bottom() - 32.0;
+    let mut button = |ui: &mut Ui, look, label, id: &str| {
+        let b = Button::new(look, label);
+        let r = Rect::from_min_size(pos2(x, y - 40.0), vec2(b.measure(ui).min(room), 40.0));
+        y = r.top() - 8.0;
+        b.show_at(ui, t, r, egui::Id::new(id)).clicked()
+    };
+    if button(ui, Look::OverlaySecondary, "Discord Orbs Terms", "orbs_terms") {
+        action = Some(StoreAction::Open("https://discord.com/terms/paid-services-terms".into()));
+    }
+    if button(ui, Look::OverlayPrimary, "Explore Orbs Shop", "orbs_shop") {
         super::shop::show_orbs(ui);
         action = Some(StoreAction::Page(StorePage::Shop));
     }
+    let body = ui.painter().layout(crate::i18n::tr("Reward Your Play. Earn through Quests. Spend in the Shop.").to_owned(), FontId::proportional(16.0), Color32::WHITE, room);
+    y -= 16.0 + body.size().y;
+    ui.painter().galley(pos2(x, y), body, Color32::WHITE);
+    let mut job = egui::text::LayoutJob::default();
+    let font = bold_font(40.0);
+    job.append(&crate::i18n::tr("Introducing Discord Orbs").to_uppercase(), 0.0, egui::TextFormat { line_height: Some(44.0), ..egui::TextFormat::simple(font, Color32::WHITE) });
+    job.wrap.max_width = room.min(440.0);
+    let title = ui.fonts(|f| f.layout_job(job));
+    ui.painter().galley(pos2(x, y - 12.0 - title.size().y), title, Color32::WHITE);
     action
 }
 

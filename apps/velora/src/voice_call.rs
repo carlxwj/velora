@@ -430,6 +430,9 @@ pub struct VoicePrefs {
     pub always_preview_video: bool,
     /// Your own camera is flipped on your screen, as in a mirror (what others see isn't).
     pub mirror_camera: bool,
+    /// What others see behind you: "blur", one of Discord's pictures (its address) or a
+    /// picture of yours (its path). `None`: the room you're in.
+    pub camera_background: Option<String>,
     /// "Video Hardware Acceleration": streams and cameras encoded and decoded on the GPU.
     pub video_hardware_acceleration: bool,
     /// Windows' "Fix Frozen Fullscreen Games": a shared game whose exclusive fullscreen froze
@@ -522,6 +525,7 @@ impl Default for VoicePrefs {
             camera_device_name: None,
             always_preview_video: false,
             mirror_camera: false,
+            camera_background: None,
             video_hardware_acceleration: true,
             fullscreen_fix: true,
             stream_preset: crate::golive::PRESET_GAMING,

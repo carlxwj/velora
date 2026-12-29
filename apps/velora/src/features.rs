@@ -533,7 +533,6 @@ pub enum FriendsTab {
     Pending,
     /// Discord's friend suggestions (there only while it has some).
     Suggestions,
-    Blocked,
     AddFriend,
 }
 
@@ -712,6 +711,8 @@ pub struct LocalPrefs {
     /// Activity Privacy → "Listening to SoundCloud": what SoundCloud plays
     /// in a browser shows in your presence (`crate::soundcloud`). On by default.
     pub soundcloud_status: bool,
+    /// The note on age groups (Settings → Account) was dismissed.
+    pub age_notice_hidden: bool,
     /// Settings → Language & Time → Time format: 1 12-hour, 2 24-hour, else
     /// Auto (the language's own clock, Discord's default). None until chosen.
     pub time_format: Option<u8>,
@@ -1012,7 +1013,7 @@ impl LocalPrefs {
 
 impl Default for LocalPrefs {
     fn default() -> Self {
-        Self { call_window: None, zoom: 1.0, reduced_motion: false, high_performance: false, game_mode: crate::hibernate::GameMode::Off, tray_saves_memory: false, soundcloud_status: true, time_format: None, hour24: false, sidebar_width: crate::ui::SIDEBAR_DEFAULT, call_chat_width: 480.0, recent_activities: Vec::new(), dm_call_height: None, theme_color: None,
+        Self { call_window: None, zoom: 1.0, reduced_motion: false, high_performance: false, game_mode: crate::hibernate::GameMode::Off, tray_saves_memory: false, soundcloud_status: true, age_notice_hidden: false, time_format: None, hour24: false, sidebar_width: crate::ui::SIDEBAR_DEFAULT, call_chat_width: 480.0, recent_activities: Vec::new(), dm_call_height: None, theme_color: None,
             spellcheck: true,
             self_mute: false,
             self_deaf: false,

@@ -47,6 +47,8 @@ pub enum Look {
     /// White on a picture or a coloured card (Discord's overlay-primary):
     /// a black label.
     OverlayPrimary,
+    /// Dark on a picture (overlay-secondary): a white label.
+    OverlaySecondary,
 }
 
 /// A button's size (see the module's notes).
@@ -134,6 +136,7 @@ impl Look {
             Look::CriticalSecondary => (grey, c.border, c.critical_text),
             Look::Positive => (POSITIVE[state], white_edge(), Color32::WHITE),
             Look::OverlayPrimary => (OVERLAY_PRIMARY[state], rgba(151, 151, 159, 31), Color32::BLACK),
+            Look::OverlaySecondary => (Color32::from_black_alpha([153, 191, 217][state]), white_edge(), Color32::WHITE),
         }
     }
 }

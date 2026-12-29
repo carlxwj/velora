@@ -71,12 +71,17 @@ const THEMES: [(&str, &str, Paths); 10] = [
 const HEART: Paths = &[(false, "M23.28 9.38C23.28 16.43 12.83 22.14 12.38 22.37C12.14 22.5 11.86 22.5 11.62 22.37C11.17 22.14 0.72 16.43 0.72 9.38C0.72 5.93 3.52 3.14 6.96 3.14C9.04 3.14 10.86 4.03 12 5.54C13.14 4.03 14.96 3.14 17.04 3.14C20.48 3.14 23.28 5.93 23.28 9.38Z")];
 const HEART_OUTLINE: Paths = &[(false, "M16.86 3.05C14.91 3.05 13.17 3.82 12 5.15C10.83 3.82 9.09 3.05 7.14 3.05C3.6 3.06 0.72 5.93 0.72 9.47C0.72 16.51 11.01 22.13 11.45 22.36C11.79 22.55 12.21 22.55 12.55 22.36C12.99 22.13 23.28 16.51 23.28 9.47C23.28 5.93 20.4 3.06 16.86 3.05ZM16.33 16.9C14.97 18.05 13.53 19.08 12 19.99C10.47 19.08 9.03 18.05 7.67 16.9C5.56 15.09 3.05 12.33 3.05 9.47C3.05 7.22 4.88 5.39 7.14 5.39C8.87 5.39 10.32 6.3 10.92 7.77C11.1 8.21 11.53 8.5 12 8.5C12.47 8.5 12.9 8.21 13.08 7.77C13.68 6.3 15.13 5.39 16.86 5.39C19.12 5.39 20.95 7.22 20.95 9.47C20.95 12.33 18.44 15.09 16.33 16.9Z")];
 
+/// The effect of the card pointed at, among those on screen (see
+/// `profile_effect`'s slots; a product's dialog has 40).
+const CARD_EFFECT_SLOT: u8 = 41;
+
 /// The profile an effect is shown on, and the one a frame goes around.
 const EFFECT_PROFILE: &str = "https://cdn.discordapp.com/assets/content/3e995a411944311d4d318143819ce2d6623bb74c0fc162d6726e0377c3c31a4f.png#fit=300x1";
 const FRAME_PROFILE: &str = "https://cdn.discordapp.com/assets/content/a859611882903f1102a796c08c68278917821af3e87eb9191df74bf78426971d.png";
 /// The "Orbs Apprentice" badge, which Orbs buy.
 const ORB_BADGE_SKU: Id = Id(1342211853484429445);
-const ORB_BADGE: &str = "https://cdn.discordapp.com/badge-icons/83d8a1eb09a8d64e59233eec5d4d5c2d.png";
+const ORB_BADGE: &str = "https://cdn.discordapp.com/assets/content/615334270467aa3d5adc86cc67efee89f8380a87b945a96e89ec2eb37c27993d.png";
+const ORB_BADGE_VIDEO: &str = "https://cdn.discordapp.com/assets/content/ccaa60fae2114887bfa2e413be11d62c6d194139ee0f33671825ff06a1050692.webm";
 
 #[derive(Clone, Copy, Default, PartialEq, Eq, Hash)]
 enum Tab {
@@ -331,7 +336,7 @@ fn svg(ui: &Ui, key: &str, paths: Paths, color: Color32, c: egui::Pos2, size: f3
 /// `add` in Discord's column, centred on the page.
 fn column<R>(ui: &mut Ui, max: f32, add: impl FnOnce(&mut Ui, f32) -> R) -> R {
     let full = ui.available_width();
-    let w = (full - 48.0).min(max).max(200.0).floor();
+    let w = (full - 64.0).min(max).max(200.0).floor();
     let at = pos2((ui.max_rect().left() + (full - w) / 2.0).round(), ui.cursor().top());
     ui.allocate_new_ui(UiBuilder::new().max_rect(Rect::from_min_size(at, vec2(w, f32::INFINITY))), |ui| {
         ui.set_width(w);
@@ -417,7 +422,7 @@ impl Velora {
         if browsing {
             filter_panel(ui, &t, &mut view);
         }
-        let size = 5 * shop_cols((ui.available_width() - 48.0).min(COLUMN)).0;
+        let size = 5 * shop_cols((ui.available_width() - 64.0).min(COLUMN)).0;
         let search = (browsing && !view.filters.idle()).then(|| view.filters.path(view.page * size, size));
         let feed = match view.feed {
             Feed::Recent => Some(Sort::Recent),
@@ -722,6 +727,8 @@ pub(super) fn orbs_pill(ui: &mut Ui, t: &Theme, n: u64) {
 #[derive(Default)]
 struct Hero<'a> {
     banner: Option<&'a str>,
+    /// The same as a looping video.
+    moving: Option<&'a str>,
     /// Behind the banner, from its top to its bottom.
     background: Option<[Color32; 2]>,
     logo: Option<&'a str>,
@@ -749,8 +756,11 @@ fn paint_hero(ui: &mut Ui, t: &Theme, hero: &Hero) -> bool {
         if let Some([top, bottom]) = hero.background {
             super::gradient::shaded(ui.painter(), page, 0.0, 1, 10, |q| top.lerp_to_gamma(bottom, (q.y - page.top()) / page.height()).gamma_multiply(mask(q.y)));
         }
-        let picture = hero.banner.map(|url| egui::Image::new(super::fitted(ui, url, page.size())));
-        if let Some(Ok(egui::load::TexturePoll::Ready { texture })) = picture.map(|p| p.load_for_size(ui.ctx(), page.size())) {
+        let still = || match egui::Image::new(super::fitted(ui, hero.banner?, page.size())).load_for_size(ui.ctx(), page.size()) {
+            Ok(egui::load::TexturePoll::Ready { texture }) => Some(texture),
+            _ => None,
+        };
+        if let Some(texture) = super::loop_frame(ui, hero.moving, page.size()).or_else(still) {
             let (tw, th) = (texture.size.x.max(1.0), texture.size.y.max(1.0));
             let scale = (page.width() / tw).max(page.height() / th);
             let (vw, vh) = (page.width() / scale / tw, page.height() / scale / th);
@@ -813,6 +823,7 @@ fn shop_hero(ui: &mut Ui, t: &Theme, block: &ShopBlock, list: &[&ShopProduct], c
     let orbs = view.tab == Tab::Orbs;
     let hero = Hero {
         banner: block.hero_banner_url.as_deref(),
+        moving: block.hero_banner_animated_url.as_deref(),
         background: block.banner_display_config.as_ref().and_then(|d| css_gradient(d.background_style.as_deref()?)),
         logo: block.hero_logo_url.as_deref(),
         logo_h: block.logo_display_config.as_ref().and_then(|d| d.desktop_max_height).unwrap_or(90.0),
@@ -939,7 +950,7 @@ fn wide_banner(ui: &mut Ui, t: &Theme, block: &ShopBlock, w: f32) {
     }
     ui.painter().rect_filled(rect, 16.0, Color32::BLACK);
     if let Some(url) = &block.wide_banner_url {
-        paint_cover_at(ui, rect, &super::fitted(ui, url, rect.size()), Rounding::same(16.0), vec2(1.0, 0.5));
+        super::paint_cover_moving(ui, rect, url, block.wide_banner_animated_url.as_deref(), Rounding::same(16.0), vec2(1.0, 0.5), 1.0);
     }
     ui.painter().rect_stroke(rect.shrink(0.5), 16.0, Stroke::new(1.0_f32, t.border_subtle));
     let text = |s: &Option<String>, font, color: Color32| ui.painter().layout(s.clone().unwrap_or_default(), font, color, 400.0_f32.min(w - 48.0));
@@ -1106,7 +1117,7 @@ fn catalog_banner(ui: &mut Ui, t: &Theme, cat: &ShopCategory, w: f32) -> bool {
     if ui.is_rect_visible(rect) {
         ui.painter().rect_filled(rect, 16.0, t.bg_secondary_alt);
         if let Some(url) = &cat.catalog_banner_url {
-            paint_cover_at(ui, rect, &super::fitted(ui, url, rect.size()), Rounding::same(16.0), vec2(0.0, 0.5));
+            super::paint_cover_moving(ui, rect, url, cat.catalog_banner_animated_url.as_deref(), Rounding::same(16.0), vec2(0.0, 0.5), 1.0);
         } else {
             ui.painter().text(rect.left_center() + vec2(32.0, 0.0), Align2::LEFT_CENTER, &cat.name, bold_font(32.0), t.header_primary);
         }
@@ -1398,8 +1409,15 @@ fn blank_avatar(ui: &Ui, rect: Rect) {
     egui::Image::new("https://cdn.discordapp.com/embed/avatars/0.png").rounding(rect.width() / 2.0).paint_at(ui, rect);
 }
 
-/// A Nitro coin on two others, as Discord draws its credits.
+/// A Nitro coin on two others, as Discord draws its credits. The coin on top
+/// floats and sways: close to Discord's, a Rive animation this can't play.
 fn nitro_coins(ui: &Ui, c: egui::Pos2) {
+    let sway = if super::animating() {
+        ui.ctx().request_repaint_after(std::time::Duration::from_millis(33));
+        (ui.input(|i| i.time) * std::f64::consts::TAU / 3.0).sin() as f32
+    } else {
+        0.0
+    };
     let coin = |c: egui::Pos2, size: egui::Vec2, tilt: egui::emath::Rot2, fill: Color32| {
         let ring: Vec<_> = (0..48).map(|i| c + tilt * (size * egui::Vec2::angled(i as f32 / 48.0 * std::f32::consts::TAU))).collect();
         ui.painter().add(egui::Shape::convex_polygon(ring, fill, Stroke::new(1.5_f32, Color32::from_rgb(0xf0, 0x8c, 0xf5))));
@@ -1409,7 +1427,8 @@ fn nitro_coins(ui: &Ui, c: egui::Pos2) {
     for (y, fill) in [(48.0, edge), (41.0, side), (35.0, edge), (28.0, side)] {
         coin(c + vec2(-2.0, y), vec2(46.0, 13.0), flat, fill);
     }
-    let tilt = egui::emath::Rot2::from_angle(0.45);
+    let tilt = egui::emath::Rot2::from_angle(0.45 + 0.08 * sway);
+    let c = c + vec2(0.0, 3.0 * sway);
     coin(c + vec2(4.0, -13.0), vec2(35.0, 42.0), tilt, edge);
     coin(c + vec2(-1.0, -16.0), vec2(35.0, 42.0), tilt, face);
     coin(c + vec2(-1.0, -16.0), vec2(28.0, 34.0), tilt, side);
@@ -1425,12 +1444,13 @@ fn product_art(ui: &Ui, t: &Theme, card: Rect, zone: Rect, product: &ShopProduct
         if let Some(back) = product.preview_assets.as_ref().and_then(|a| a.bg_static.as_deref()) {
             cover(back, card, vec2(0.5, 0.5));
         }
-        return super::paint_cover_zoomed(ui, card, &super::fitted(ui, url, card.size()), round, vec2(0.5, 1.0), zoom);
+        let moving = product.preview_assets.as_ref().and_then(|a| a.fg_video.as_deref()).filter(|_| hovered);
+        return super::paint_cover_moving(ui, card, url, moving, round, vec2(0.5, 1.0), zoom);
     }
     let Some(item) = product.items.iter().find(|i| i.kind == 3 || i.preview().is_some()) else {
-        // The Orbs badge, else Nitro credits (Discord animates its coins).
+        // The Orbs badge, else Nitro credits.
         if product.sku_id == ORB_BADGE_SKU {
-            egui::Image::new(ORB_BADGE).paint_at(ui, Rect::from_center_size(zone.center(), vec2(164.0, 164.0)));
+            super::paint_cover_moving(ui, Rect::from_center_size(zone.center(), vec2(164.0, 164.0)), ORB_BADGE, Some(ORB_BADGE_VIDEO), Rounding::ZERO, vec2(0.5, 0.5), 1.0);
         } else {
             nitro_coins(ui, zone.center());
         }
@@ -1457,7 +1477,8 @@ fn product_art(ui: &Ui, t: &Theme, card: Rect, zone: Rect, product: &ShopProduct
                 ui.painter().rect_filled(Rect::from_min_size(pos2(card.left() + 62.0, y - 6.5), vec2(card.width() * 0.44, 13.0)), 6.5, ink);
             }
             let row = Rect::from_center_size(zone.center(), vec2(card.width() - 16.0, 42.0));
-            paint_cover_at(ui, row, &super::fitted(ui, &plate, row.size()), round, vec2(1.0, 0.5));
+            let moving = super::plate_video(&plate);
+            super::paint_cover_moving(ui, row, &plate, Some(&moving).filter(|_| hovered).map(String::as_str), round, vec2(1.0, 0.5), 1.0);
             let avatar = Rect::from_center_size(pos2(card.left() + 33.0, row.center().y), vec2(32.0, 32.0));
             if hovered {
                 paint_avatar(ui, avatar, Some(who.me.avatar_or_default(64)), who.me.display_name());
@@ -1481,7 +1502,17 @@ fn product_art(ui: &Ui, t: &Theme, card: Rect, zone: Rect, product: &ShopProduct
         }
         (_, Some(effect)) => {
             paint_cover_at(ui, card, EFFECT_PROFILE, round, vec2(0.5, 0.0));
-            cover(&effect, card, vec2(0.5, 0.0));
+            let playing = hovered && super::animating() && {
+                let layers = serde_json::json!({ "effects": item.effects });
+                super::profile_effect::paint_effect(ui, card, &layers, item.sku_id, 0, CARD_EFFECT_SLOT, false)
+            };
+            if !hovered {
+                super::profile_effect::rewind(ui.ctx(), item.sku_id, CARD_EFFECT_SLOT);
+            }
+            // (Its picture stays until the effect plays.)
+            if !playing {
+                cover(&effect, card, vec2(0.5, 0.0));
+            }
         }
         _ => {}
     }

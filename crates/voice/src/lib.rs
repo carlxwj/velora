@@ -91,6 +91,7 @@ use zeroize::Zeroizing;
 
 pub use audio::call_input_level_db;
 pub use mic_app::AppAudio;
+pub use screen::cutout::{CameraBackground, Picture as CameraPicture, camera_backgrounds_available, set_camera_background};
 pub use ogg_opus::{OPUS_RATE, OggOpus};
 pub use regions::{RegionLatency, RegionServers, rank_regions};
 pub use voice_message::{Recorder as VoiceMessageRecorder, Recording as VoiceMessage, Source as VoiceMessageSource, Status as VoiceMessageStatus};

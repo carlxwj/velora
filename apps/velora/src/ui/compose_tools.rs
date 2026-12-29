@@ -906,6 +906,7 @@ impl Velora {
             Invite(u8, discord::model::Activity),
             Schedule(DateTime<Local>),
             Custom,
+            VoiceMessage,
         }
         let mut pick = None;
         let sub_id = egui::Id::new("plus_schedule_sub");
@@ -913,7 +914,7 @@ impl Velora {
         let mut sched_row = Rect::NOTHING;
         // As wide as its longest row (the icon, the text and the arrow).
         let row_w = |label: &str| ctx.fonts(|f| f.layout_no_wrap(crate::i18n::tr(label).to_string(), FontId::proportional(14.0), Color32::WHITE).size().x) + 66.0;
-        let w = ["Upload a File", "Upload your message as a file", "Create Thread", "Create Poll", "Use Apps", "Schedule Message"].into_iter().map(row_w).fold(262.0, f32::max).min(300.0);
+        let w = ["Upload a File", "Upload your message as a file", "Create Thread", "Create Poll", "Use Apps", "Schedule Message", "Record Voice Message"].into_iter().map(row_w).fold(262.0, f32::max).min(300.0);
         let menu = egui::Area::new(egui::Id::new("plus_menu"))
             .order(Order::Foreground)
             .pivot(Align2::LEFT_BOTTOM)
@@ -984,10 +985,17 @@ impl Velora {
                         if r.hovered() || r.clicked() {
                             sub_open = true;
                         }
+                        sched_row = r.rect;
+                        if crate::voice_message::may_send(&channel, perms) {
+                            let r = menu_row(ui, &t, Some(crate::style::icon::MIC), "Record Voice Message", false, w);
+                            other |= r.hovered();
+                            if r.clicked() {
+                                pick = Some(Pick::VoiceMessage);
+                            }
+                        }
                         if other {
                             sub_open = false;
                         }
-                        sched_row = r.rect;
                     });
             });
         let mut sub_rect = Rect::NOTHING;
@@ -1056,6 +1064,7 @@ impl Velora {
                 self.compose.focus_composer = true;
             }
             Some(Pick::Invite(kind, a)) => self.send_activity_invite(ch, kind, &a),
+            Some(Pick::VoiceMessage) => self.start_hands_free_voice_message(ctx, ch),
             Some(Pick::Schedule(at)) => self.compose.schedule = Some((ch, at)),
             Some(Pick::Custom) => self.open_schedule_dialog(ch, Local::now() + Duration::minutes(15), crate::features::SchedulePurpose::Compose),
             None => {}
@@ -2297,7 +2306,7 @@ impl Velora {
                         if self.compose.new_thread.as_ref().is_some_and(|d| d.channel == channel) {
                             self.compose.new_thread = None;
                         }
-                        self.select_channel(Some(id));
+                        self.open_thread(id);
                         self.send_message(id, text);
                     }
                 }

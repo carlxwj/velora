@@ -86,6 +86,18 @@ impl Velora {
         let (r, b) = ui.allocate_exact_size(vec2(32.0, 56.0), Sense::click());
         let hold = self.voice_messages.hold.as_ref().filter(|h| h.channel == ch);
         let icon_rect = Rect::from_center_size(r.center(), vec2(20.0, 20.0));
+        if hold.is_some_and(|h| h.hands_free) {
+            // Nothing is held: the button sends.
+            ui.painter().circle_filled(r.center(), 16.0, if b.hovered() { t.accent_hover() } else { t.accent });
+            super::paint_send(ui.painter(), r.center(), Color32::WHITE);
+            super::a11y(&b, egui::WidgetType::Button, tr("Send Message"));
+            if b.on_hover_cursor(CursorIcon::PointingHand).on_hover_text(tr("Send Message")).clicked() {
+                if let Some(h) = &mut self.voice_messages.hold {
+                    h.send = true;
+                }
+            }
+            return;
+        }
         match hold.map(|h| h.gesture.cancelling) {
             // Recording: Discord's red, a white microphone on it.
             Some(cancelling) => {
@@ -153,14 +165,25 @@ impl Velora {
         let hint_font = FontId::proportional(14.0);
         let hint_colour = if cancelling { t.danger } else { t.text_muted };
         let room = (row.right() - 8.0 - (x + 16.0)).max(0.0);
-        let short = tr(hold.gesture.hint(full));
-        let long = (!cancelling && !full).then(|| format!("{short} · {}", tr("Drag away or press Esc to cancel")));
+        let hands_free = hold.hands_free;
+        let short = tr(if hands_free { "Cancel" } else { hold.gesture.hint(full) });
+        let long = (!cancelling && !full && !hands_free).then(|| format!("{short} · {}", tr("Drag away or press Esc to cancel")));
         let layout = |text: String| ui.fonts(|f| f.layout_no_wrap(text, hint_font.clone(), hint_colour));
         let galley = long.map(layout).filter(|g| g.size().x + 16.0 + 60.0 <= room).or_else(|| Some(layout(short.to_string())).filter(|g| g.size().x <= room));
+        let mut cancel = false;
         let wave_right = match galley {
             Some(g) => {
                 let left = row.right() - 8.0 - g.size().x;
-                p.galley(pos2(left, mid - g.size().y / 2.0), g, hint_colour);
+                let hint_colour = if hands_free {
+                    let at = Rect::from_min_max(pos2(left - 8.0, mid - 16.0), pos2(row.right(), mid + 16.0));
+                    let b = ui.interact(at, ui.id().with("voice_message_cancel"), Sense::click()).on_hover_cursor(CursorIcon::PointingHand);
+                    super::a11y(&b, egui::WidgetType::Button, short);
+                    cancel = b.clicked();
+                    if b.hovered() { t.interactive_hover } else { t.interactive_normal }
+                } else {
+                    hint_colour
+                };
+                p.galley_with_override_text_color(pos2(left, mid - g.size().y / 2.0), g, hint_colour);
                 left - 16.0
             }
             None => row.right() - 8.0,
@@ -185,6 +208,9 @@ impl Velora {
         // A line under the strip while letting go would cancel.
         if cancelling {
             p.hline(row.left() + 4.0..=row.right() - 4.0, row.bottom() - 6.0, Stroke::new(1.0_f32, t.danger.gamma_multiply(0.5)));
+        }
+        if cancel {
+            self.voice_messages.hold = None;
         }
     }
 }

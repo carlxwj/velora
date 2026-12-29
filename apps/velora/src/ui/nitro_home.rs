@@ -339,7 +339,7 @@ impl Velora {
             };
 
             mark(ui, HOME);
-            hero = hero_ui(ui, cx, w, &mut act);
+            hero = hero_ui(ui, cx, w, prices[0].monthly.as_deref(), &mut act);
             ui.add_space(SECTION_GAP);
             mark(ui, 1);
             heading(ui, cx, w, "What's New");
@@ -531,7 +531,7 @@ fn subscribe_and_gift(ui: &mut Ui, cx: f32, y: f32, key: &str, act: &mut Option<
 
 /// The hero: Discord's backdrop, the trinkets and Wumpus, "UNLOCK A WORLD
 /// OF PERKS WITH NITRO", Subscribe and Gift Nitro. Its rect.
-fn hero_ui(ui: &mut Ui, cx: f32, w: f32, act: &mut Option<Act>) -> Rect {
+fn hero_ui(ui: &mut Ui, cx: f32, w: f32, from: Option<&str>, act: &mut Option<Act>) -> Rect {
     let inner = 800.0_f32.min(w - 48.0);
     let words = tr("Unlock a World of Perks with Nitro").to_uppercase();
     // (Smaller when the longest word is wider than the page: never cut in two.)
@@ -547,7 +547,11 @@ fn hero_ui(ui: &mut Ui, cx: f32, w: f32, act: &mut Option<Act>) -> Rect {
     picture_tall(ui, HERO_WUMPUS, cx + inner / 2.0 + 155.0, rect.top() + 200.0, 293.0);
     ui.painter().galley(pos2(cx, rect.top() + 120.0), title, STRONG);
     subscribe_and_gift(ui, cx, rect.top() + 260.0 + more, "nitro_home_hero", act);
-    let note = text(ui, tr("Nitro is a recurring subscription. Cancel anytime in your settings."), medium(12.0), MUTED, inner, 16.0, true, 0.0);
+    let terms = match from {
+        Some(price) => crate::i18n::trf("Plans start at only {price}/month. Cancel anytime", &[("price", &price)]),
+        None => tr("Nitro is a recurring subscription. Cancel anytime in your settings.").into(),
+    };
+    let note = text(ui, &terms, medium(12.0), MUTED, inner, 16.0, true, 0.0);
     ui.painter().galley(pos2(cx, rect.top() + 324.0 + more), note, MUTED);
     rect
 }

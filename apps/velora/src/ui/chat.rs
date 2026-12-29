@@ -6021,19 +6021,14 @@ impl Velora {
                     }
                     self.reactors_tooltip(chip, m, r, burst, actions);
                 }
-                // Discord's "Add Reaction" smiley after the last one, while
-                // the pointer is over the row.
-                let row_id = egui::Id::new(("reactions_row", m.id.0));
-                let was: Option<Rect> = ui.ctx().data(|d| d.get_temp(row_id));
-                if was.is_some_and(|r| ui.rect_contains_pointer(r.expand(2.0))) && self.context_menu.is_none() && self.can_add_reactions(m.channel_id) {
+                // Discord's "Add Reaction" smiley after the last one.
+                if self.can_add_reactions(m.channel_id) {
                     let (r, b) = ui.allocate_exact_size(vec2(26.0, 30.0), Sense::click());
                     ui.painter().text(r.center(), Align2::CENTER_CENTER, icon::EMOJI, icon_font(16.0), if b.hovered() { t.interactive_hover } else { t.interactive_normal });
                     if b.on_hover_cursor(CursorIcon::PointingHand).on_hover_text(crate::i18n::tr("Add Reaction")).clicked() {
                         actions.push(UiAction::OpenPicker { channel: m.channel_id, msg: m.id, pos: r.right_top() });
                     }
                 }
-                let row = ui.min_rect();
-                ui.ctx().data_mut(|d| d.insert_temp(row_id, Rect::from_min_max(row.min, pos2(row.right() + 30.0, row.bottom()))));
             });
         }
 
@@ -7273,11 +7268,7 @@ impl Velora {
                         let ready = !draft.trim().is_empty() || has_uploads;
                         let sq = Rect::from_center_size(r.center(), vec2(32.0, 32.0));
                         ui.painter().rect_filled(sq, 8.0, if !ready { t.accent.gamma_multiply(0.4) } else if b.hovered() { t.accent_hover() } else { t.accent });
-                        let c = r.center();
-                        let plane = [c + vec2(-7.0, -7.0), c + vec2(8.0, 0.0), c + vec2(-7.0, 7.0), c + vec2(-4.0, 0.0)];
-                        let ink = if ready { Color32::WHITE } else { crate::style::rgba(255, 255, 255, 120) };
-                        ui.painter().add(Shape::convex_polygon(vec![plane[0], plane[1], plane[3]], ink, Stroke::NONE));
-                        ui.painter().add(Shape::convex_polygon(vec![plane[3], plane[1], plane[2]], ink, Stroke::NONE));
+                        super::paint_send(ui.painter(), r.center(), if ready { Color32::WHITE } else { crate::style::rgba(255, 255, 255, 120) });
                         send_clicked = b.on_hover_cursor(CursorIcon::PointingHand).on_hover_text(crate::i18n::tr("Send Message")).clicked() && ready;
                     }
                     ui.add_space(12.0);

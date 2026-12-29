@@ -68,78 +68,100 @@ impl Velora {
     /// it, never taking the pointer. `opening` tells one showing of the card
     /// from the next (the effect starts over), `slot` one card from another
     /// on screen; `hovered` is whether the pointer is on the profile.
-    pub(super) fn paint_profile_effect(&self, ui: &mut Ui, rect: Rect, sku: Id, opening: u64, slot: u8, hovered: bool) {
+    pub(super) fn paint_profile_effect(&self, ui: &Ui, rect: Rect, sku: Id, opening: u64, slot: u8, hovered: bool) {
         let Some(Ok(product)) = self.api_results.get(&format!("effect:{sku}")) else { return };
         let Some(item) = product["items"].as_array().and_then(|items| items.iter().find(|i| i["effects"].is_array())) else { return };
-        let mut layers: Vec<&Value> = item["effects"].as_array().map(|l| l.iter().collect()).unwrap_or_default();
-        layers.sort_by_key(|l| l["zIndex"].as_i64().unwrap_or(0));
-        let ctx = ui.ctx().clone();
-        let fade = ctx.animate_bool_with_time(egui::Id::new(("profile_effect_hover", slot)), hovered, HOVER_FADE_S);
-        let tint = Color32::WHITE.gamma_multiply(1.0 - (1.0 - HOVER_OPACITY) * fade);
-        let mut canvas = ui.new_child(egui::UiBuilder::new().max_rect(rect));
-        canvas.set_clip_rect(rect.intersect(ui.clip_rect()));
-        // As wide as the card, as tall as the picture's shape makes it.
-        let draw = |canvas: &Ui, uri: String, layer: Option<&Value>| {
-            let size = egui::Image::new(uri.clone()).load_for_size(&ctx, rect.size()).ok().and_then(|p| p.size()).unwrap_or(vec2(450.0, 880.0));
-            let offset = layer.map_or(vec2(0.0, 0.0), |l| vec2(l["position"]["x"].as_f64().unwrap_or(0.0) as f32, l["position"]["y"].as_f64().unwrap_or(0.0) as f32));
-            let at = Rect::from_min_size(rect.min + offset, vec2(rect.width(), rect.width() * size.y / size.x.max(1.0)));
-            egui::Image::new(uri).tint(tint).paint_at(canvas, at);
-        };
+        paint_effect(ui, rect, item, sku, opening, slot, hovered);
+    }
+}
 
-        // Discord plays effects in its focused window only.
-        if !super::animating() {
-            let reduced = super::REDUCED_MOTION.load(std::sync::atomic::Ordering::Relaxed);
-            if reduced || item["animationType"].as_u64() == Some(PERSISTENT) {
-                if let Some(still) = item["reducedMotionSrc"].as_str().filter(|s| !s.is_empty()) {
-                    draw(&canvas, still.to_string(), None);
-                }
-            }
-            return;
+/// The clock of the effect playing in `slot`.
+fn clock_id(slot: u8) -> egui::Id {
+    egui::Id::new(("profile_effect_clock", slot))
+}
+
+/// Effect `sku` starts over the next time `slot` shows it.
+pub(super) fn rewind(ctx: &egui::Context, sku: Id, slot: u8) {
+    ctx.data_mut(|d| {
+        if d.get_temp::<Clock>(clock_id(slot)).is_some_and(|c| c.0 == sku.0) {
+            d.remove::<Clock>(clock_id(slot));
         }
+    });
+}
 
-        // The clock starts once every layer is ready to play.
-        let now = ctx.input(|i| i.time);
-        let clock_id = egui::Id::new(("profile_effect_clock", slot));
-        // Each layer decoded as wide as the card is on screen, not at its own size.
-        let card_px = rect.width() * ctx.pixels_per_point();
-        let key = |src: &str| crate::video::effect_key(src, card_px);
-        let clock = ctx.data(|d| d.get_temp::<Clock>(clock_id)).filter(|c| c.0 == sku.0 && c.1 == opening);
-        let Some((_, _, start)) = clock else {
-            // (Every layer asked for, so they load side by side.)
-            let waiting = layers.iter().filter_map(|l| l["src"].as_str()).filter(|src| !crate::video::prepared(&ctx, &key(src))).count();
-            if waiting == 0 {
-                ctx.data_mut(|d| d.insert_temp::<Clock>(clock_id, (sku.0, opening, now)));
-                ctx.request_repaint();
-            }
-            return;
-        };
-        let time = (now - start) * 1000.0 - INTRO_DELAY_MS;
-        let mut wake: Option<f64> = None;
-        for layer in layers {
-            let Some(src) = layer["src"].as_str() else { continue };
-            let num = |key: &str| layer[key].as_f64().unwrap_or(0.0);
-            match phase(time, num("start"), num("duration"), layer["loop"].as_bool().unwrap_or(false), num("loopDelay")) {
-                Phase::Showing { at, looping } => {
-                    if let Some(uri) = crate::video::frame_at(&ctx, &key(src), at as u64, looping) {
-                        draw(&canvas, uri, Some(layer));
-                    }
-                    // (A layer at its last frame asks for nothing: come back when it ends.)
-                    if !looping {
-                        wake = Some(wake.map_or(num("duration") - at, |w| w.min(num("duration") - at)));
-                    }
-                }
-                Phase::Hidden(Some(ms)) => {
-                    // Kept decoded for its turn; one that is over for good isn't.
-                    crate::video::prepared(&ctx, &key(src));
-                    wake = Some(wake.map_or(ms, |w| w.min(ms)));
-                }
-                Phase::Hidden(None) => {}
+/// [`Velora::paint_profile_effect`] for the shop item `item`. False until
+/// it has something to show: it loads, or waits for its first layer.
+pub(super) fn paint_effect(ui: &Ui, rect: Rect, item: &Value, sku: Id, opening: u64, slot: u8, hovered: bool) -> bool {
+    let mut layers: Vec<&Value> = item["effects"].as_array().map(|l| l.iter().collect()).unwrap_or_default();
+    layers.sort_by_key(|l| l["zIndex"].as_i64().unwrap_or(0));
+    let ctx = ui.ctx().clone();
+    let fade = ctx.animate_bool_with_time(egui::Id::new(("profile_effect_hover", slot)), hovered, HOVER_FADE_S);
+    let tint = Color32::WHITE.gamma_multiply(1.0 - (1.0 - HOVER_OPACITY) * fade);
+    let canvas = ui.painter().with_clip_rect(rect.intersect(ui.clip_rect()));
+    // As wide as the card, as tall as the picture's shape makes it.
+    let draw = |uri: String, layer: Option<&Value>| {
+        let size = egui::Image::new(uri.clone()).load_for_size(&ctx, rect.size()).ok().and_then(|p| p.size()).unwrap_or(vec2(450.0, 880.0));
+        let offset = layer.map_or(vec2(0.0, 0.0), |l| vec2(l["position"]["x"].as_f64().unwrap_or(0.0) as f32, l["position"]["y"].as_f64().unwrap_or(0.0) as f32));
+        let at = Rect::from_min_size(rect.min + offset, vec2(rect.width(), rect.width() * size.y / size.x.max(1.0)));
+        if let Ok(egui::load::TexturePoll::Ready { texture }) = egui::Image::new(uri).load_for_size(&ctx, at.size()) {
+            canvas.image(texture.id, at, Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)), tint);
+        }
+    };
+
+    // Discord plays effects in its focused window only.
+    if !super::animating() {
+        let reduced = super::REDUCED_MOTION.load(std::sync::atomic::Ordering::Relaxed);
+        if reduced || item["animationType"].as_u64() == Some(PERSISTENT) {
+            if let Some(still) = item["reducedMotionSrc"].as_str().filter(|s| !s.is_empty()) {
+                draw(still.to_string(), None);
             }
         }
-        if let Some(ms) = wake {
-            ctx.request_repaint_after(std::time::Duration::from_secs_f64((ms.max(0.0) + 1.0) / 1000.0));
+        return false;
+    }
+
+    // The clock starts once every layer is ready to play.
+    let now = ctx.input(|i| i.time);
+    let clock_id = clock_id(slot);
+    // Each layer decoded as wide as the card is on screen, not at its own size.
+    let card_px = rect.width() * ctx.pixels_per_point();
+    let key = |src: &str| crate::video::effect_key(src, card_px);
+    let clock = ctx.data(|d| d.get_temp::<Clock>(clock_id)).filter(|c| c.0 == sku.0 && c.1 == opening);
+    let Some((_, _, start)) = clock else {
+        // (Every layer asked for, so they load side by side.)
+        let waiting = layers.iter().filter_map(|l| l["src"].as_str()).filter(|src| !crate::video::prepared(&ctx, &key(src))).count();
+        if waiting == 0 {
+            ctx.data_mut(|d| d.insert_temp::<Clock>(clock_id, (sku.0, opening, now)));
+            ctx.request_repaint();
+        }
+        return false;
+    };
+    let time = (now - start) * 1000.0 - INTRO_DELAY_MS;
+    let mut wake: Option<f64> = None;
+    for layer in layers {
+        let Some(src) = layer["src"].as_str() else { continue };
+        let num = |key: &str| layer[key].as_f64().unwrap_or(0.0);
+        match phase(time, num("start"), num("duration"), layer["loop"].as_bool().unwrap_or(false), num("loopDelay")) {
+            Phase::Showing { at, looping } => {
+                if let Some(uri) = crate::video::frame_at(&ctx, &key(src), at as u64, looping) {
+                    draw(uri, Some(layer));
+                }
+                // (A layer at its last frame asks for nothing: come back when it ends.)
+                if !looping {
+                    wake = Some(wake.map_or(num("duration") - at, |w| w.min(num("duration") - at)));
+                }
+            }
+            Phase::Hidden(Some(ms)) => {
+                // Kept decoded for its turn; one that is over for good isn't.
+                crate::video::prepared(&ctx, &key(src));
+                wake = Some(wake.map_or(ms, |w| w.min(ms)));
+            }
+            Phase::Hidden(None) => {}
         }
     }
+    if let Some(ms) = wake {
+        ctx.request_repaint_after(std::time::Duration::from_secs_f64((ms.max(0.0) + 1.0) / 1000.0));
+    }
+    time >= 0.0
 }
 
 #[cfg(test)]

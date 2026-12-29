@@ -58,6 +58,7 @@ mod embed_view;
 mod video_player;
 mod net_images;
 mod overlay;
+mod loop_video;
 mod lottie;
 mod palette;
 mod paths;

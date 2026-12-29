@@ -1918,6 +1918,9 @@ pub async fn run(mut rx: UnboundedReceiver<Command>, em: Emitter) {
                 let index = if path.starts_with("/guilds/") { demo_command_index() } else { json!({ "applications": [], "application_commands": [] }) };
                 em.emit(Event::Api { tag, result: Ok(index) });
             }
+            Command::Api { tag, path, .. } if path == "/users/@me/settings" => {
+                em.emit(Event::Api { tag, result: Ok(json!({ "locale": "fr", "activity_restricted_guild_ids": [G_RUST.to_string()] })) });
+            }
             Command::Api { tag, path, .. } if path == "/users/@me/connections" => {
                 em.emit(Event::Api {
                     tag,
@@ -2252,20 +2255,20 @@ fn shop(part: discord::commerce::ShopPart) -> Value {
     let item = |sku: &str| json!([{ "type": 0, "sku_id": sku, "asset": "a_fed43ab12698df65902ba06727e20c0e" }]);
     let colour = |sku: &str, label: &str, hex: &str| json!({ "sku_id": sku, "name": format!("Crab Crown ({label})"), "type": 0, "items": item(sku), "prices": price(599, "eur", 2), "variant_label": label, "variant_value": hex });
     let mut products = vec![
-        json!({ "sku_id": "920", "name": "Crab Bundle With A Rather Long Name", "type": 1000, "items": [item("902")[0], item("903")[0]], "prices": price(899, "eur", 2), "bundled_products": [{ "sku_id": "902", "name": "Crab Hat", "prices": price(499, "eur", 2) }, { "prices": price(599, "eur", 2) }], "preview_assets": { "fg_static": "https://cdn.discordapp.com/media/v1/collectibles-shop/bundle-fg-static/1579650400896946267", "bg_static": "https://cdn.discordapp.com/media/v1/collectibles-shop/bundle-bg-static/1579650400896946267" } }),
+        json!({ "sku_id": "920", "name": "Crab Bundle With A Rather Long Name", "type": 1000, "items": [item("902")[0], item("903")[0]], "prices": price(899, "eur", 2), "bundled_products": [{ "sku_id": "902", "name": "Crab Hat", "prices": price(499, "eur", 2) }, { "prices": price(599, "eur", 2) }], "preview_assets": { "fg_video": "https://cdn.discordapp.com/media/v1/collectibles-shop/bundle-fg-video/d1363cc50b99e9119901c259b95bcb88daadc8eae035421268d167e3542e11fd", "fg_static": "https://cdn.discordapp.com/media/v1/collectibles-shop/bundle-fg-static/1579650400896946267", "bg_static": "https://cdn.discordapp.com/media/v1/collectibles-shop/bundle-bg-static/1579650400896946267" } }),
         json!({ "sku_id": "902", "name": "Borrowed Halo", "summary": "It has to be given back.", "type": 0, "badge_override": "Limited", "items": item("902"), "prices": price(499, "eur", 2) }),
         json!({ "sku_id": "910", "name": "Crab Crown", "type": 2000, "items": [], "variants": [colour("901", "Red", "#E0483E"), colour("911", "Blue", "#3E7BE0"), colour("912", "Gold", "#E0B23E")] }),
         json!({ "sku_id": "903", "name": "Clippy's Paper Hat", "type": 0, "items": item("903"), "prices": price(4100, "discord_orb", 0) }),
         json!({ "sku_id": "921", "name": "Crab Plate", "type": 2, "items": [{ "type": 2, "sku_id": "921", "asset": "nameplates/doctor_doom/1579645777821704276/" }], "prices": price(499, "eur", 2) }),
         json!({ "sku_id": "1574570037417611376", "name": "Crab Frame", "type": 3, "items": [{ "type": 3, "sku_id": "1574570037417611376", "inner_width": 1200, "overflow_top": 298, "overflow_bottom": 211, "overflow_horizontal": 56, "layers": [{"id": "1574571369033633972", "type": "staple", "order": "front", "anchor": "top", "responsive": false}, {"id": "1574571372540207164", "type": "staple", "order": "front", "anchor": "bottom", "responsive": false}, {"id": "1574571378760359998", "type": "staple", "order": "back", "anchor": "top", "responsive": false}, {"id": "1574571383050997832", "type": "staple", "order": "back", "anchor": "bottom", "responsive": false}] }], "prices": price(1099, "eur", 2) }),
-        json!({ "sku_id": "923", "name": "Crab Mist", "type": 1, "items": [{ "type": 1, "sku_id": "923", "thumbnailPreviewSrc": "https://cdn.discordapp.com/media/v1/collectibles-shop/daaaa04e628302872b7b6d8a8f8d3390a4ea9ea377856913c7c699a3520169d8" }], "prices": price(699, "eur", 2) }),
+        json!({ "sku_id": "923", "name": "Crab Mist", "type": 1, "items": [{ "type": 1, "sku_id": "923", "effects": [{ "src": "https://cdn.discordapp.com/media/v1/collectibles-shop/e4009fa906466b9770efd1064ecb371e618195e1f7814ac128ead84e9217a4d2", "loop": false, "duration": 4980, "start": 0, "loopDelay": 0, "zIndex": 110 }], "thumbnailPreviewSrc": "https://cdn.discordapp.com/media/v1/collectibles-shop/daaaa04e628302872b7b6d8a8f8d3390a4ea9ea377856913c7c699a3520169d8" }], "prices": price(699, "eur", 2) }),
         json!({ "sku_id": "924", "name": "Nitro Credit: 3 Days", "type": 3000, "items": [], "prices": price(280, "discord_orb", 0) }),
     ];
     if part == ShopPart::Orbs {
         products.retain(|p| p["prices"].to_string().contains("discord_orb"));
     }
     let skus: Vec<Value> = products.iter().map(|p| p["sku_id"].clone()).collect();
-    let hero = json!({ "type": 0, "name": "Crab Rave", "category_sku_id": "890", "hero_banner_url": "https://cdn.discordapp.com/media/v1/collectibles-shop/99fb67a3029f230e662a4cf11a20094ebd838f4330f63f9b10c432d6f19e8619", "banner_display_config": { "background_style": "linear-gradient(180deg, #14140D 0%, #3E4231 100%)" }, "ranked_sku_ids": skus });
+    let hero = json!({ "type": 0, "name": "Crab Rave", "category_sku_id": "890", "hero_banner_animated_url": "https://cdn.discordapp.com/media/v1/collectibles-shop/0361b442580fc2128d5492f2182bad9285ba22038ee4792158e0eaefda3ef8f3", "hero_banner_url": "https://cdn.discordapp.com/media/v1/collectibles-shop/99fb67a3029f230e662a4cf11a20094ebd838f4330f63f9b10c432d6f19e8619", "banner_display_config": { "background_style": "linear-gradient(180deg, #14140D 0%, #3E4231 100%)" }, "ranked_sku_ids": skus });
     let feed = json!({ "type": 2, "ranked_sku_ids": skus, "sorted_sku_ids": { "popular": skus, "recommended": skus } });
     let blocks = match part {
         ShopPart::Home => json!([hero, { "type": 4, "name": "Crab Rave", "category_sku_id": "890", "ranked_sku_ids": skus }, feed]),
@@ -2273,7 +2276,7 @@ fn shop(part: discord::commerce::ShopPart) -> Value {
         ShopPart::Catalog => Value::Null,
     };
     let blocks = if blocks.is_null() { json!([]) } else { blocks };
-    json!({ "categories": [{ "sku_id": "890", "name": "Crab Rave", "pdp_bg_url": "https://cdn.discordapp.com/media/v1/collectibles-shop/2c6ca80c63fdfb4b2086083ea257622ef85c3d4c6a457e5026a6568b34db193f", "catalog_banner_url": "https://cdn.discordapp.com/media/v1/collectibles-shop/2c6ca80c63fdfb4b2086083ea257622ef85c3d4c6a457e5026a6568b34db193f", "products": products }], "shop_blocks": blocks })
+    json!({ "categories": [{ "sku_id": "890", "name": "Crab Rave", "pdp_bg_url": "https://cdn.discordapp.com/media/v1/collectibles-shop/2c6ca80c63fdfb4b2086083ea257622ef85c3d4c6a457e5026a6568b34db193f", "catalog_banner_animated_url": "https://cdn.discordapp.com/media/v1/collectibles-shop/4b58a72bc10896483cefd5edbaeaa2c69e0ea61fe13f778828758ef3e6bc9f3c", "catalog_banner_url": "https://cdn.discordapp.com/media/v1/collectibles-shop/2c6ca80c63fdfb4b2086083ea257622ef85c3d4c6a457e5026a6568b34db193f", "products": products }], "shop_blocks": blocks })
 }
 
 /// Discord's report questions for a server, shortened.

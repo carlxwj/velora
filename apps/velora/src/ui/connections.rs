@@ -42,9 +42,12 @@ const PLATFORMS: &[(&str, &str, Flow)] = &[
     ("letterboxd", "Letterboxd", Flow::Browser),
     ("paypal", "PayPal", Flow::Browser),
     ("reddit", "Reddit", Flow::Browser),
+    ("steam", "Steam", Flow::Browser),
+    ("twitter", "X", Flow::Browser),
     ("ebay", "eBay", Flow::Browser),
     ("crunchyroll", "Crunchyroll", Flow::Browser),
     ("playstation", "PlayStation Network", Flow::Browser),
+    ("spotify", "Spotify", Flow::Browser),
     ("xbox", "Xbox", Flow::Browser),
     ("amazon-music", "Amazon Music", Flow::Browser),
     ("bungie", "Bungie.net", Flow::Browser),
@@ -52,9 +55,6 @@ const PLATFORMS: &[(&str, &str, Flow)] = &[
     ("epicgames", "Epic Games", Flow::Browser),
     ("facebook", "Facebook", Flow::Browser),
     ("github", "GitHub", Flow::Browser),
-    ("steam", "Steam", Flow::Browser),
-    ("twitter", "X", Flow::Browser),
-    ("spotify", "Spotify", Flow::Browser),
     ("roblox", "Roblox", Flow::Browser),
     ("twitch", "Twitch", Flow::Browser),
     ("youtube", "YouTube", Flow::Browser),
@@ -189,7 +189,11 @@ impl Velora {
         let rows = PLATFORMS.len().div_ceil(per_row);
         let (grid, _) = ui.allocate_exact_size(vec2(width, rows as f32 * 53.0 - 9.0), Sense::hover());
         let mut clicked = None;
-        for (i, (kind, name, flow)) in PLATFORMS.iter().enumerate() {
+        // The ones you're connected to already come last.
+        let linked = |kind: &str| matches!(self.api_results.get("us:connections"), Some(Ok(Value::Array(a))) if a.iter().any(|c| c["type"] == kind));
+        let mut platforms: Vec<_> = PLATFORMS.iter().collect();
+        platforms.sort_by_cached_key(|(kind, _, flow)| !matches!(flow, Flow::App(_)) && linked(kind));
+        for (i, (kind, name, flow)) in platforms.into_iter().enumerate() {
             let tile = Rect::from_min_size(pos2(grid.left() + (i % per_row) as f32 * 52.0, grid.top() + (i / per_row) as f32 * 53.0), vec2(44.0, 44.0));
             let resp = ui.interact(tile, egui::Id::new(("conn_add", *kind)), Sense::click());
             ui.painter().rect_filled(tile, 8.0, overlay(if resp.hovered() { 0.2 } else { 0.12 }));
@@ -218,7 +222,11 @@ impl Velora {
 
         // Your connections.
         let list = match self.api_results.get("us:connections") {
-            Some(Ok(Value::Array(a))) => a.clone(),
+            Some(Ok(Value::Array(a))) => {
+                let mut a = a.clone();
+                a.sort_by_cached_key(|c| PLATFORMS.iter().find(|p| c["type"] == p.0).map_or("", |p| p.1).to_lowercase());
+                a
+            }
             Some(Err(e)) => {
                 ui.add_space(32.0);
                 ui.label(egui::RichText::new(crate::i18n::trf("Couldn't load your connections: {e}", &[("e", &e)])).color(t.danger));

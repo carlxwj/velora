@@ -74,7 +74,7 @@ Velora also reads Vencord and BetterDiscord theme files, and has light, ash, dar
 | --- | --- |
 | **Chat** | Markdown, replies, reactions, emoji, GIFs, stickers, polls, uploads, threads, forums, search, slash commands, scheduled messages, inbox |
 | **Servers** | Folders, permissions, events, stages, discovery, server and channel settings, moderation view, onboarding |
-| **Voice** | Calls, camera, noise suppression, echo cancellation, soundboard, push to talk, end-to-end encryption (DAVE) |
+| **Voice** | Calls, camera with blurred or picture backgrounds, noise suppression, echo cancellation, soundboard, push to talk, end-to-end encryption (DAVE) |
 | **Streaming** | Screen or window with sound, up to 1440p and 60 fps where your account allows it; up to four streams at once |
 | **Profiles** | Decorations, nameplates, connections, statuses, Rich Presence |
 | **Desktop** | Tray icon, notifications, several accounts, game overlay, global shortcuts, 50 to 200 % zoom |

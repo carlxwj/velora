@@ -259,9 +259,12 @@ pub struct ShopBlock {
     pub button_text: Option<String>,
     pub category_sku_id: Option<Id>,
     pub hero_banner_url: Option<String>,
+    /// The same picture as a WebM video that loops (as every `_animated_url`).
+    pub hero_banner_animated_url: Option<String>,
     pub hero_logo_url: Option<String>,
     pub logo_url: Option<String>,
     pub wide_banner_url: Option<String>,
+    pub wide_banner_animated_url: Option<String>,
     pub banner_display_config: Option<ShopDisplay>,
     pub logo_display_config: Option<ShopDisplay>,
     pub ranked_sku_ids: Option<Vec<Id>>,
@@ -291,8 +294,10 @@ pub struct ShopCategory {
     pub name: String,
     pub summary: String,
     pub hero_banner_url: Option<String>,
+    pub hero_banner_animated_url: Option<String>,
     pub hero_logo_url: Option<String>,
     pub catalog_banner_url: Option<String>,
+    pub catalog_banner_animated_url: Option<String>,
     /// What goes behind a product's preview, in its dialog.
     pub pdp_bg_url: Option<String>,
     pub products: Vec<ShopProduct>,
@@ -329,6 +334,8 @@ pub struct ShopProduct {
 #[serde(default)]
 pub struct PreviewAssets {
     pub fg_static: Option<String>,
+    /// `fg_static` as a see-through WebM video, for a card pointed at.
+    pub fg_video: Option<String>,
     pub bg_static: Option<String>,
 }
 
@@ -348,6 +355,8 @@ pub struct ShopItem {
     pub label: Option<String>,
     #[serde(rename = "thumbnailPreviewSrc")]
     pub thumbnail: Option<String>,
+    /// A profile effect's animated layers.
+    pub effects: serde_json::Value,
     /// A profile frame's pictures, and the card they're drawn for.
     pub layers: serde_json::Value,
     pub inner_width: Option<f32>,

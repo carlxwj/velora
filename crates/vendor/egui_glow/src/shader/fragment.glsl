@@ -197,7 +197,11 @@ void main() {
         // Velora: the weight Chrome gives Discord's text. 0.40 since glyphs
         // are hinted like Chrome's (measured 2026-11-17 against the web
         // client: same ink per row of a line); 0.45 fitted the unhinted ones.
-        coverage = pow(coverage, vec3(mask ? MASK_GAMMA : 0.40));
+        // That is for light text: Chrome (Skia) draws dark text thinner. 0.93
+        // is black's, measured 2026-12-29 in Chrome against its own white.
+        float luma = dot(v_rgba_in_gamma.rgb, vec3(0.2126, 0.7152, 0.0722)) / max(v_rgba_in_gamma.a, 0.004);
+        float weight = mix(0.93, 0.40, smoothstep(0.3, 0.5, luma));
+        coverage = pow(coverage, vec3(mask ? MASK_GAMMA : weight));
         blend = v_rgba_in_gamma.a * coverage;
         frag_color_gamma = vec4(v_rgba_in_gamma.rgb * coverage, (blend.r + blend.g + blend.b) / 3.0);
     }

@@ -3379,7 +3379,6 @@ impl Velora {
         let is_pinned = self.store.pinned_dms.contains(&id);
         let is_group = chan.kind == channel_kind::GROUP_DM;
         let person = (!is_group).then(|| chan.recipients.first().cloned()).flatten();
-        let last_msg = chan.last_message_id;
         let can_invite = is_group && chan.recipients.len() + 1 < super::group_dm::MAX_MEMBERS;
         let unread = self.store.is_unread(id);
         let nickname_row = person.as_ref().and_then(|u| self.friend_nickname_row(u.id));
@@ -3406,34 +3405,26 @@ impl Velora {
                 Row::Sub { glyph: None, label, sub: None, rows: times }
             }
         };
-        // Discord's DM menu (2026-11-22): "Mark As Read" alone, then Pin, the
-        // person's / group's rows, mute, and the ID row with its icon on the left.
+        // Discord's DM menu (2026-11-22): "Mark As Read" alone, then Pin and
+        // Favorites, the person's / group's rows, mute, and the ID row with its icon on the left.
         let row = |glyph: Option<&'static str>, label: &str, danger: bool, enabled: bool, act: u16| Row::Item { glyph, label: crate::i18n::tr(label).into(), sub: None, act, danger, enabled };
         let mut rows: Vec<Row<u16>> = Vec::new();
-        // Discord: "Mark As Read" while unread, else "Mark Unread" (its newest
-        // message becomes the first unread one).
-        if unread {
-            rows.push(row(None, "Mark As Read", false, true, 0));
-        } else {
-            rows.push(row(None, "Mark Unread", false, last_msg.is_some(), 6));
-        }
+        rows.push(row(None, "Mark As Read", false, unread, 0));
         // Favorites (Discord's): in the Favorites server Move to… and a group's
         // nickname; elsewhere Add to Favorites (never for your own DM), with
         // Favorites categories a submenu to pick where.
         let favorite = self.store.is_favorite(id);
         let fav_cats: Vec<(Id, String)> = self.store.favorites.channels.iter().filter(|f| f.category).map(|f| (f.id, f.nickname.clone().unwrap_or_default())).collect();
         let in_favorites = favorite && self.current_guild == Some(crate::app::FAVORITES);
+        rows.push(Row::Sep);
+        rows.push(row(Some(icon::PIN), if is_pinned { "Unpin" } else { "Pin" }, false, true, 1));
         if in_favorites {
             let moves = self.favorite_move_row(id, |cat| cat.and_then(|c| fav_cats.iter().position(|(x, _)| *x == c)).map_or(DM_FAV_UNCATEGORISED, |i| DM_FAV_MOVE + i as u16), |first| if first { DM_FAV_FIRST } else { DM_FAV_LAST });
-            if moves.is_some() || is_group {
-                rows.push(Row::Sep);
-            }
             rows.extend(moves);
             if is_group {
                 rows.push(row(None, "Change Nickname", false, true, DM_FAV_NICKNAME));
             }
         } else if !favorite && person.as_ref().is_none_or(|u| Some(u.id) != self.store.me_id()) {
-            rows.push(Row::Sep);
             if fav_cats.is_empty() {
                 rows.push(row(Some(icon::STAR), "Add to Favourites", false, true, DM_FAV_ADD));
             } else {
@@ -3442,8 +3433,6 @@ impl Velora {
                 rows.push(Row::Sub { glyph: Some(icon::STAR), label: crate::i18n::tr("Add to Favourites").into(), sub: None, rows: sub });
             }
         }
-        rows.push(Row::Sep);
-        rows.push(row(Some(icon::PIN), if is_pinned { "Unpin" } else { "Pin" }, false, true, 1));
         rows.extend(self.dm_group_rows(id, dm_group_code));
         rows.push(Row::Sep);
         if person.is_some() {
@@ -3495,11 +3484,6 @@ impl Velora {
         }
         match pick {
             Some(0) => self.mark_channel_read(id),
-            Some(6) => {
-                if let Some(m) = last_msg {
-                    self.mark_unread(id, m);
-                }
-            }
             Some(1) => {
                 // Flip Discord's FAVORITED bit on this DM's override, here and on the account.
                 let flags = self.store.dm_flags.get(&id).copied().unwrap_or(0) ^ crate::store::DM_PINNED;

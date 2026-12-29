@@ -727,7 +727,7 @@ const NAV: &[(&str, &[Page])] = &[
             // (Listed while Detect Running Games is on, in Experimental.)
             page(SettingsTab::RegisteredGames, "Registered Games", icon::GAME_CONTROLLER, &[]),
             // (Windows only: where Velora has an overlay.)
-            page(SettingsTab::GameOverlay, "Game Overlay", icon::COPY, &["Overview", "General", "Widgets", "Voice Widget", "Notifications", "Games"]),
+            page(SettingsTab::GameOverlay, "Game Overlay", icon::COPY, &["Overview", "Widgets", "Voice Widget", "Notifications"]),
             page(SettingsTab::Connections, "Connected Apps", "connections", &["Connections", "Authorised Apps"]),
         ],
     ),
@@ -1424,6 +1424,7 @@ impl Velora {
         }
 
         section(ui, t, 2, "Account Status");
+        self.age_notice(ui, t);
         self.age_row(ui, t);
         self.standing_row(ui, t);
 
@@ -2396,6 +2397,28 @@ impl Velora {
             }
         }
         self.billing_stub(ui, t, "Changing or cancelling a plan happens on Discord.", "Manage Subscriptions on discord.com", "manage your subscriptions");
+
+        section(ui, t, 1, "Subscription Credit");
+        note(ui, t, "When you accept a gift while you have a running subscription, redeem a promotion, or accept a gift that differs from your current subscription, it will appear here as credit.");
+        if let Some(list) = self.billing_list(ui, t, "us:credit", &format!("/users/@me/applications/{NITRO_APP}/entitlements")) {
+            // A credit is a plan's month not used yet, given by another entitlement.
+            let mut credits: Vec<(&str, usize)> = Vec::new();
+            for plan in list.iter().filter(|e| !e["parent_id"].is_null() && e["consumed"] != true).filter_map(|e| e["subscription_plan"]["id"].as_str()) {
+                match credits.iter_mut().find(|(p, _)| *p == plan) {
+                    Some((_, n)) => *n += 1,
+                    None => credits.push((plan, 1)),
+                }
+            }
+            if credits.is_empty() {
+                ui.label(RichText::new(crate::i18n::tr("You have no unused credits")).font(crate::style::medium(16.0)).color(t.header_primary));
+            }
+            for (plan, n) in credits {
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new(crate::i18n::tr(plan_name(plan))).font(crate::style::medium(16.0)).color(t.header_primary));
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| ui.label(RichText::new(format!("× {n}")).font(crate::style::medium(16.0)).color(t.text_normal)));
+                });
+            }
+        }
     }
 
     fn gifts_tab(&mut self, ui: &mut Ui, t: &Theme) {
@@ -3514,6 +3537,9 @@ impl Velora {
         } else {
             web(ui, t, "Automatically share my activity when joining a server", "Your activity is always shared with your friends. Share in all servers, in servers with 200 or fewer members, or in none.");
         }
+        if ready {
+            self.activity_servers(ui, t);
+        }
         if related(ui, t, "privacy", "Data & Privacy", "Control who can see your profile info – like your bio and connected accounts.") {
             self.go_settings(SettingsTab::DataPrivacy);
             ui.data_mut(|d| d.insert_temp(jump_id(), 1usize));
@@ -3525,7 +3551,104 @@ impl Velora {
             self.discord_toggle(ui, t, "allow_activity_party_privacy_friends", "Allow friends to join my game", "Allows friends to join without sending a request.", false, true);
             self.discord_toggle(ui, t, "allow_activity_party_privacy_voice_channel", "Allow voice channel participants to join my game", "Allow anyone in a shared voice channel to join my game without sending a request. This feature only works in non-Community-enabled servers.", false, true);
         }
-        note(ui, t, "Looking for per-server controls? Open the server's menu and choose Privacy Settings.");
+    }
+
+    /// Each server and whether your activity shows there, like Discord's
+    /// list: searched, sorted, all switched at once, ten until unfolded.
+    fn activity_servers(&mut self, ui: &mut Ui, t: &Theme) {
+        const KEY: &str = "activity_restricted_guild_ids";
+        const SORTS: [&str; 4] = ["Server Order", "Newest", "Activity Sharing On", "Activity Sharing Off"];
+        const SHOWN: usize = 10;
+        let off: Vec<Id> = self.setting_value(KEY).and_then(|v| v.as_array().map(|a| a.iter().filter_map(Id::from_value).collect())).unwrap_or_default();
+        let id = egui::Id::new("settings_activity_servers");
+        // (Sorted when the order is picked, not again at each switch.)
+        let (mut query, mut sort, mut order, mut open): (String, usize, Vec<Id>, bool) = ui.data(|d| d.get_temp(id)).unwrap_or_default();
+
+        let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 40.0), Sense::hover());
+        ui.painter().rect(rect, 8.0, Color32::from_black_alpha(31), Stroke::new(1.0_f32, overlay(0.2)));
+        ui.painter().text(pos2(rect.left() + 20.0, rect.center().y), Align2::CENTER_CENTER, icon::SEARCH, icon_font(16.0), t.interactive_normal);
+        ui.put(
+            Rect::from_min_max(rect.min + vec2(36.0, 1.0), rect.max - vec2(8.0, 1.0)),
+            TextEdit::singleline(&mut query)
+                .frame(false)
+                .vertical_align(Align::Center)
+                .hint_text(RichText::new(crate::i18n::tr("Search my servers")).color(t.text_muted))
+                .font(FontId::proportional(16.0)),
+        );
+        ui.add_space(12.0);
+
+        let all = self.store.guild_order.clone();
+        let mut write: Option<Vec<Id>> = None;
+        ui.horizontal(|ui| {
+            let mut pick = sort;
+            crate::ui::select::Select::from_id_salt("activity_servers_sort").width(220.0).selected_text(crate::i18n::tr(SORTS[sort])).show_ui(ui, |ui| {
+                for (i, label) in SORTS.iter().enumerate() {
+                    crate::ui::select::option_value(ui, &mut pick, i, crate::i18n::tr(label));
+                }
+            });
+            if pick != sort || order.len() != all.len() {
+                sort = pick;
+                order = all.clone();
+                match sort {
+                    1 => order.sort_by_key(|g| std::cmp::Reverse(self.store.my_member.get(g).map_or(0, |m| m.joined_ms))),
+                    2 => order.sort_by_key(|g| off.contains(g)),
+                    3 => order.sort_by_key(|g| !off.contains(g)),
+                    _ => {}
+                }
+            }
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if super::button::text_button(ui, if off.is_empty() { "Toggle All Off" } else { "Toggle All On" }, 14.0, t.text_link).clicked() {
+                    write = Some(if off.is_empty() { all.clone() } else { Vec::new() });
+                }
+            });
+        });
+        ui.add_space(16.0);
+
+        let q = query.trim().to_lowercase();
+        let found: Vec<Id> = order.iter().copied().filter(|g| self.store.guilds.get(g).is_some_and(|s| s.guild.name.to_lowercase().contains(&q))).collect();
+        if found.is_empty() {
+            note(ui, t, "No results found");
+        }
+        let folds = q.is_empty() && found.len() > SHOWN;
+        for g in found.iter().take(if folds && !open { SHOWN } else { usize::MAX }) {
+            let Some(s) = self.store.guilds.get(g) else { continue };
+            let (row, _) = ui.allocate_exact_size(vec2(ui.available_width(), 48.0), Sense::hover());
+            ui.add_space(12.0);
+            if !ui.is_rect_visible(row) {
+                continue;
+            }
+            super::invite_card::guild_icon(ui, t, Rect::from_min_size(row.min, vec2(48.0, 48.0)), *g, s.guild.icon.as_deref(), &s.guild.name, 12.0);
+            let x = row.left() + 64.0;
+            let name = super::elide_text_emoji(ui, &s.guild.name, &crate::style::medium(16.0), row.right() - 56.0 - x);
+            let members = s.guild.member_count.map(|n| crate::i18n::trf(if n == 1 { "{n} member" } else { "{n} members" }, &[("n", &n)]));
+            ui.painter().text(pos2(x, row.center().y - if members.is_some() { 10.0 } else { 0.0 }), Align2::LEFT_CENTER, name, crate::style::medium(16.0), t.header_primary);
+            if let Some(m) = members {
+                ui.painter().text(pos2(x, row.center().y + 11.0), Align2::LEFT_CENTER, m, FontId::proportional(14.0), t.text_muted);
+            }
+            let mut on = !off.contains(g);
+            let mut side = ui.new_child(egui::UiBuilder::new().id_salt(("activity_server", g)).max_rect(Rect::from_center_size(pos2(row.right() - 20.0, row.center().y), vec2(40.0, 24.0))));
+            if switch(&mut side, t, &mut on).changed() {
+                let mut list = off.clone();
+                list.retain(|x| x != g);
+                if !on {
+                    list.push(*g);
+                }
+                write = Some(list);
+            }
+        }
+        if folds {
+            let more = found.len() - SHOWN;
+            let label = if open { crate::i18n::tr("Show less").to_owned() } else { crate::i18n::trf("Show {n} more", &[("n", &more)]) };
+            if super::button::text_button(ui, &label, 14.0, t.text_link).clicked() {
+                open = !open;
+            }
+            ui.add_space(12.0);
+        }
+        if let Some(list) = write {
+            self.set_discord_setting(KEY, list.iter().map(|g| Value::String(g.to_string())).collect());
+        }
+        ui.data_mut(|d| d.insert_temp(id, (query, sort, order, open)));
+        ui.add_space(8.0);
     }
 
     fn connections_tab(&mut self, ui: &mut Ui, t: &Theme) {
@@ -3546,7 +3669,11 @@ impl Velora {
             self.api("us:tokens", reqwest::Method::GET, "/oauth2/tokens", None);
         }
         let apps = match self.api_results.get("us:tokens") {
-            Some(Ok(Value::Array(a))) => a.clone(),
+            Some(Ok(Value::Array(a))) => {
+                let mut a = a.clone();
+                a.sort_by_cached_key(|x| x["application"]["name"].as_str().unwrap_or("").to_lowercase());
+                a
+            }
             Some(Err(e)) => {
                 ui.label(RichText::new(crate::i18n::trf("Couldn't load your authorised apps: {e}", &[("e", &e)])).color(t.danger));
                 Vec::new()
@@ -3973,6 +4100,11 @@ impl Velora {
             }
         });
         ui.add_space(20.0);
+        ui.scope(|ui| {
+            ui.set_max_width(w);
+            self.camera_background_ui(ui);
+        });
+        ui.add_space(20.0);
         if let Some(v) = toggle_row(ui, t, "Always preview video", "Pops up a preview of your camera every time you turn on video, before anyone else sees it.", self.voice_ui.prefs.always_preview_video) {
             self.voice_ui.prefs.always_preview_video = v;
             self.voice_ui.changed();
@@ -4178,7 +4310,7 @@ impl Velora {
             self.overlay.set_unlocked(!self.overlay.unlocked);
         }
 
-        section(ui, t, 1, "General");
+        self.overlay_games(ui, t);
         self.overlay_shortcut_row(ui, t);
         ui.add_space(8.0);
         if let Some(v) = toggle_row(ui, t, "Enable overlay clickable regions", "Allows areas of the overlay (ie notifications) to be clickable while the overlay is locked.", self.voice_ui.prefs.overlay_clickable) {
@@ -4186,7 +4318,8 @@ impl Velora {
             self.voice_ui.changed();
         }
 
-        section(ui, t, 2, "Widgets");
+        section(ui, t, 1, "Widgets");
+        note(ui, t, "Choose what shows up in your overlay.");
         for kind in OverlayWidgetKind::ALL {
             let (title, desc) = match kind {
                 OverlayWidgetKind::Voice => ("Voice", "Who's talking in your call"),
@@ -4204,7 +4337,7 @@ impl Velora {
             self.voice_ui.changed();
         }
 
-        section(ui, t, 3, "Voice Widget");
+        section(ui, t, 2, "Voice Widget");
         let prefs = &mut self.voice_ui.prefs;
         let mut changed = false;
         subheading(ui, t, "Avatar Size");
@@ -4234,7 +4367,7 @@ impl Velora {
             changed = true;
         }
 
-        section(ui, t, 4, "Notifications");
+        section(ui, t, 3, "Notifications");
         if let Some(v) = toggle_row(ui, t, "Messages", "For each text message notification, shows a notice that you can reply to.", prefs.overlay_notify_messages) {
             prefs.overlay_notify_messages = v;
             changed = true;
@@ -4246,15 +4379,31 @@ impl Velora {
         if changed {
             self.voice_ui.changed();
         }
+    }
 
-        // Discord turns the overlay off for a game in Registered Games, which
-        // Velora lists only with game detection on; here it works without.
-        section(ui, t, 5, "Games");
+    /// "Per-game Override", unfolded: the games the overlay has been over,
+    /// each with a switch.
+    fn overlay_games(&mut self, ui: &mut Ui, t: &Theme) {
+        let open_id = egui::Id::new("settings_overlay_games");
+        let mut open = ui.data(|d| d.get_temp::<bool>(open_id).unwrap_or(false));
+        let (row, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 40.0), Sense::click());
+        let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
+        super::a11y(&resp, egui::WidgetType::Button, crate::i18n::tr("Per-game Override"));
+        ui.painter().text(row.left_center(), Align2::LEFT_CENTER, crate::i18n::tr("Per-game Override"), crate::style::medium(16.0), t.header_primary);
+        ui.painter().text(pos2(row.right() - 12.0, row.center().y), Align2::CENTER_CENTER, if open { icon::CHEVRON_UP } else { icon::CHEVRON_DOWN }, icon_font(24.0), if resp.hovered() { t.header_primary } else { t.interactive_normal });
+        if resp.clicked() {
+            open = !open;
+            ui.data_mut(|d| d.insert_temp(open_id, open));
+        }
+        ui.add_space(8.0);
+        if !open {
+            return;
+        }
         note(ui, t, "The overlay shows over the games it recognizes. Each game it has been over is listed here, and its button turns the overlay off for that game.");
         let (seen, off) = (&self.overlay.seen, &self.voice_ui.prefs.overlay_off_games);
         let mut toggled: Option<(String, String)> = None;
         for g in seen.iter().chain(off.iter().filter(|g| !seen.iter().any(|s| s.exe == g.exe))) {
-            let on = self.voice_ui.prefs.overlay_on_for(&g.exe);
+            let mut on = self.voice_ui.prefs.overlay_on_for(&g.exe);
             Frame::none().fill(overlay(0.04)).stroke(Stroke::new(1.0_f32, t.border_subtle)).rounding(8.0).inner_margin(Margin::same(14.0)).show(ui, |ui| {
                 ui.set_width(ui.available_width());
                 ui.horizontal(|ui| {
@@ -4265,7 +4414,7 @@ impl Velora {
                         ui.add(egui::Label::new(RichText::new(&g.exe).size(13.0).color(t.text_muted)).truncate());
                     });
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        if super::registered_games::overlay_button(ui, t, on).clicked() {
+                        if switch(ui, t, &mut on).changed() {
                             toggled = Some((g.exe.clone(), g.name.clone()));
                         }
                     });
@@ -4760,6 +4909,9 @@ pub(super) fn money(minor: i64, currency: &str) -> String {
         _ => format!("{value} {code}"),
     }
 }
+
+/// Nitro, as an application.
+const NITRO_APP: &str = "521842831262875670";
 
 /// Discord's subscription plans by id (its own, long-lived ids).
 fn plan_name(plan: &str) -> &'static str {

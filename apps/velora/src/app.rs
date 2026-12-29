@@ -391,8 +391,6 @@ pub struct Velora {
     pub friend_menu: Option<(Id, Pos2, u64, bool)>,
     /// Right-click menu of a DM in the list: (channel, where, frame it opened).
     pub dm_menu: Option<(Id, Pos2, u64)>,
-    /// "Looking for accounts you've blocked or ignored?" still showing.
-    pub blocked_notice: bool,
     pub expanded_folders: HashSet<u64>,
     /// The server BetterFolders last saw open: its rules run when this changes,
     /// however the switch happened (as Vencord's do on a channel switch).
@@ -929,7 +927,6 @@ impl Velora {
         let config_dir = crate::paths::config_dir();
         let rencord = Rencord::load(config_dir.as_ref().map(|d| d.join("rencord.json")));
         let frequent = crate::features::load_frequent(config_dir.as_deref());
-        let blocked_notice = !config_dir.as_ref().is_some_and(|d| d.join("blocked-notice-dismissed").exists());
         let expanded_folders = crate::features::load_open_folders(config_dir.as_deref());
         let mut prefs = crate::features::load_prefs(config_dir.as_deref());
         if let Ok(theme) = crate::diagnostics::dev_var("VELORA_DEV_UI_THEME") {
@@ -1059,7 +1056,6 @@ impl Velora {
             friends_search: String::new(),
             friend_menu: None,
             dm_menu: None,
-            blocked_notice,
             expanded_folders,
             folders_last_guild: None,
             prefs,
@@ -6432,6 +6428,7 @@ impl eframe::App for Velora {
     }
 
     fn update(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
+        crate::loop_video::purge();
         self.poll_compression();
         let frame_start = Instant::now();
         crate::emoji::pump_text_emoji(ctx);

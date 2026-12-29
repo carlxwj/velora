@@ -24,6 +24,7 @@ const PATH: &str = "/safety-hub/@me";
 const TOS: &str = "https://discord.com/terms";
 const GUIDELINES: &str = "https://discord.com/guidelines";
 /// Discord's All good text (its links: `[text](target)`).
+const AGE_BLOG: &str = "https://discord.com/blog/safer-for-teens-same-discord-for-adults";
 const AGE_GROUPS: &str = "https://support.discord.com/hc/en-us/articles/30326565624343";
 const ALL_GOOD_TEXT: &str = "Thank you for upholding Discord's [Terms of Service](termsOfService) and [Community Guidelines](communityGuidelines). If you have a violation, it will appear here.";
 /// Violations a group shows at first, and more at a time.
@@ -357,6 +358,31 @@ impl Velora {
             }
             ui.ctx().data_mut(|d| d.insert_temp(page_id(), true));
         }
+    }
+
+    /// Discord's note on what age groups are for, until it's dismissed.
+    pub(super) fn age_notice(&mut self, ui: &mut Ui, t: &Theme) {
+        if self.prefs.age_notice_hidden || self.store.age.verified_adult() {
+            return;
+        }
+        let about = crate::i18n::tr("Age groups determine whether you can access content and settings meant for adults. Otherwise, Discord works the same. Check your age group below and [read the blog to learn more](blog).");
+        let (at, w) = (ui.cursor().min, ui.available_width());
+        let text_w = (w - 96.0).max(120.0);
+        let plain = format(FontId::proportional(16.0), t.text_normal, 20.0);
+        let h = marked(ui, about, text_w, plain.clone(), plain.clone(), t.text_link, None).0.size().y + 32.0;
+        let (rect, _) = ui.allocate_exact_size(vec2(w, h), Sense::hover());
+        ui.painter().rect(rect, 8.0, t.accent_alpha(26), egui::Stroke::new(1.0_f32, t.accent));
+        super::settings_icons::paint(ui, "info", t.text_link, pos2(rect.left() + 28.0, at.y + 26.0), 20.0);
+        marked_text(ui, ui.id().with("age-notice"), pos2(rect.left() + 48.0, at.y + 16.0), about, text_w, plain.clone(), plain, t.text_link, &[("blog", AGE_BLOG)]);
+        let close = Rect::from_center_size(pos2(rect.right() - 24.0, at.y + 26.0), vec2(28.0, 28.0));
+        let resp = ui.interact(close, ui.id().with("age-notice-close"), Sense::click()).on_hover_cursor(CursorIcon::PointingHand).on_hover_text(crate::i18n::tr("Dismiss"));
+        super::a11y(&resp, egui::WidgetType::Button, crate::i18n::tr("Dismiss"));
+        ui.painter().text(close.center(), egui::Align2::CENTER_CENTER, icon::CLOSE, icon_font(16.0), if resp.hovered() { t.header_primary } else { t.interactive_normal });
+        if resp.clicked() {
+            self.prefs.age_notice_hidden = true;
+            self.save_prefs();
+        }
+        ui.add_space(12.0);
     }
 
     /// Your age group and, until Discord knows it, the button that opens its

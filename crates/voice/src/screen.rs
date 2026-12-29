@@ -32,6 +32,8 @@ pub(crate) mod camera;
 #[cfg(target_os = "linux")]
 #[path = "screen/camera_linux.rs"]
 pub(crate) mod camera;
+#[path = "screen/cutout.rs"]
+pub(crate) mod cutout;
 #[cfg(target_os = "windows")]
 #[path = "screen/camera_dshow_windows.rs"]
 mod camera_dshow;
@@ -883,6 +885,7 @@ fn encode_loop(
     let mut first_frame_deadline = Some(Instant::now() + Duration::from_secs(15));
     let mut next_frame = Instant::now();
     let mut latest_frame: Option<RawFrame> = None;
+    let mut cutout = cutout::Cutout::default();
     let mut publisher = Publisher::new(preview.clone());
     let mut preview_pacer = PreviewPacer::default();
 
@@ -949,8 +952,11 @@ fn encode_loop(
             && preview_pacer.last.is_some_and(|at| at.elapsed() < Duration::from_millis(50));
         let wait = Duration::from_millis(if late { 2 } else { 100 });
         let frame = match capture.frames.recv_timeout(wait) {
-            Ok(frame) => {
+            Ok(mut frame) => {
                 capture.pending.store(false, Ordering::Release);
+                if matches!(settings.source, SourceId::Camera(_)) {
+                    cutout.apply(&mut frame);
+                }
                 Some(frame)
             }
             Err(_) if stop.load(Ordering::Acquire) || send.is_closed() => break,

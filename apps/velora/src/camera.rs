@@ -9,6 +9,70 @@ use eframe::egui::{self, vec2, Align2, Color32, Frame, Order, RichText, Sense};
 use std::sync::mpsc::Receiver;
 use std::sync::Arc;
 
+/// Discord's own backgrounds: names and addresses.
+const BACKGROUNDS: [(&str, &str); 8] = [
+    ("Cybercity", "https://cdn.discordapp.com/assets/content/e321ddf99270fad41d4c5b21de89a82984d8469c892a3f9a924f5996764d33b4.png"),
+    ("Discord the Movie", "https://cdn.discordapp.com/assets/content/435961b527cedf836cfdfb34cf7c4c7353b248f93be15c30a9a3b778b7d20c76.png"),
+    ("Wumpus Vacation", "https://cdn.discordapp.com/assets/content/cc4247f477caba753bfda3b66dd480a417c59ccd741b3809fedbfc3c8bdd49fd.png"),
+    ("Vaporwave", "https://cdn.discordapp.com/assets/content/857242c637737acc689e8e06fdde1ce120fc595fd65833f4f86944eaea46527e.png"),
+    ("Capernite Day", "https://cdn.discordapp.com/assets/content/0f96e9ef2cf5c9d2eef831bd1e4155973a608f9662cb9a2bf91a2523b918c803.mp4"),
+    ("Capernite Night", "https://cdn.discordapp.com/assets/content/52f91129995158682c465310f61e64cd61fbf227f0dc6b43313c5e8226818661.mp4"),
+    ("Hacker Den", "https://cdn.discordapp.com/assets/content/67802e4ea1da5f87f7610d4143626979e6337d37d4e16c1eff2d45276dd70a89.mp4"),
+    ("Wumpice", "https://cdn.discordapp.com/assets/content/39743155a132962e7f660f16833725034975458ec167d30d9c6971f93b439422.mp4"),
+];
+const BLUR: &str = "blur";
+
+/// The background in use: `current` until another takes its place.
+struct Background {
+    chosen: Option<String>,
+    current: Arc<std::sync::Mutex<bool>>,
+}
+
+impl Drop for Background {
+    fn drop(&mut self) {
+        *self.current.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = false;
+    }
+}
+
+/// Give cameras `picture` as background, unless another one was chosen since.
+fn show_background(current: &std::sync::Mutex<bool>, picture: voice::CameraPicture) {
+    let current = current.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    if *current {
+        voice::set_camera_background(Some(voice::CameraBackground::Picture(Arc::new(picture))));
+    }
+}
+
+/// Read `chosen` (an address or a path) and show it behind you: a video goes
+/// on for as long as it is current.
+fn run_background(ctx: &egui::Context, chosen: &str, current: &std::sync::Mutex<bool>) -> Result<(), String> {
+    let wanted = || *current.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let bytes = if chosen.starts_with("https://") {
+        loop {
+            match ctx.try_load_bytes(chosen).map_err(|e| e.to_string())? {
+                egui::load::BytesPoll::Ready { bytes, .. } => break bytes.to_vec(),
+                egui::load::BytesPoll::Pending { .. } if wanted() => std::thread::sleep(std::time::Duration::from_millis(50)),
+                egui::load::BytesPoll::Pending { .. } => return Ok(()),
+            }
+        }
+    } else {
+        std::fs::read(chosen).map_err(|e| e.to_string())?
+    };
+    if chosen.ends_with(".mp4") {
+        return crate::loop_video::play(&bytes, [1280, 720], &wanted, &|frame| {
+            let data = frame.pixels.iter().flat_map(|p| [p.b(), p.g(), p.r(), 255]).collect();
+            show_background(current, voice::CameraPicture { width: frame.size[0], height: frame.size[1], data });
+        });
+    }
+    let mut picture = image::load_from_memory(&bytes).map_err(|e| e.to_string())?;
+    if picture.width().max(picture.height()) > 1920 {
+        picture = picture.thumbnail(1920, 1920);
+    }
+    let mut picture = picture.into_rgba8();
+    picture.pixels_mut().for_each(|p| p.0.swap(0, 2));
+    show_background(current, voice::CameraPicture { width: picture.width() as usize, height: picture.height() as usize, data: picture.into_raw() });
+    Ok(())
+}
+
 /// The camera glyph (Segoe icons' "Video").
 pub const CAMERA: &str = "\u{E714}";
 
@@ -43,6 +107,9 @@ pub struct CameraState {
     pub left_out: bool,
     /// They don't count as covering what's behind them (see `set_notched`).
     pub notched: bool,
+    background: Option<Background>,
+    /// Whether backgrounds can be had here (looked up once).
+    backgrounds: Option<bool>,
 }
 
 impl CameraState {
@@ -110,6 +177,7 @@ impl Velora {
         // One program reads a camera at a time: the test lets go first.
         self.stop_camera_test();
         self.camera.pending = true;
+        self.sync_camera_background();
         self.backend.send(Command::Camera(Some(self.voice_ui.prefs.camera_device.clone().unwrap_or_default())));
     }
 
@@ -209,6 +277,7 @@ impl Velora {
             ctx.request_repaint();
         });
         self.camera.test_rx = Some(rx);
+        self.sync_camera_background();
     }
 
     pub fn stop_camera_test(&mut self) {
@@ -238,6 +307,126 @@ impl Velora {
         self.camera.test_texture.clone()
     }
 
+    /// The chosen background goes behind you while a camera runs. (Called
+    /// before one opens: its first picture already has it, or a blur until
+    /// the picture is there.)
+    fn sync_camera_background(&mut self) {
+        if self.camera.on.is_none() && !self.camera.pending && !self.camera.testing() {
+            if self.camera.background.take().is_some() {
+                voice::set_camera_background(None);
+            }
+            return;
+        }
+        // (Your own pictures are Nitro's, as in Discord.)
+        let nitro = self.background_nitro();
+        let chosen = self.voice_ui.prefs.camera_background.clone().filter(|b| nitro || b == BLUR || BACKGROUNDS.iter().any(|(_, url)| url == b));
+        if self.camera.background.as_ref().is_some_and(|b| b.chosen == chosen) {
+            return;
+        }
+        let current = Arc::new(std::sync::Mutex::new(true));
+        // (The one before lets go first.)
+        self.camera.background = None;
+        self.camera.background = Some(Background { chosen: chosen.clone(), current: current.clone() });
+        voice::set_camera_background(chosen.as_ref().map(|_| voice::CameraBackground::Blur));
+        let Some(chosen) = chosen.filter(|c| c != BLUR) else { return };
+        let ctx = self.ctx.clone();
+        std::thread::spawn(move || {
+            if let Err(e) = run_background(&ctx, &chosen, &current) {
+                log::warn!("camera: its background: {e}");
+            }
+        });
+    }
+
+    fn background_nitro(&self) -> bool {
+        self.store.me.as_ref().and_then(|u| u.premium_type) == Some(2)
+    }
+
+    /// Discord's "Video Background": none, a blur, your own picture (with
+    /// Nitro) or one of Discord's.
+    pub fn camera_background_ui(&mut self, ui: &mut egui::Ui) {
+        let t = self.theme.clone();
+        ui.label(RichText::new(crate::i18n::tr("Video Background")).font(crate::style::medium(16.0)).color(t.header_primary));
+        ui.add_space(8.0);
+        if !*self.camera.backgrounds.get_or_insert_with(voice::camera_backgrounds_available) {
+            ui.label(RichText::new(crate::i18n::tr("Backgrounds use a file that comes with Discord's official app, which isn't on this PC.")).size(14.0).color(t.text_muted));
+            return;
+        }
+        let chosen = self.voice_ui.prefs.camera_background.clone();
+        let own = chosen.clone().filter(|b| b != BLUR && !b.starts_with("https://"));
+        let mut pick = None;
+        let mut browse = false;
+        let gap = 8.0;
+        let w = ((ui.available_width() - 3.0 * gap) / 4.0).floor();
+        let size = vec2(w, (w * 9.0 / 16.0).floor());
+        let mut tiles: Vec<(&str, Option<&str>)> = vec![("None", None), ("Blur", Some(BLUR)), ("Custom", own.as_deref())];
+        tiles.extend(BACKGROUNDS.iter().map(|(name, url)| (*name, Some(*url))));
+        egui::Grid::new("camera_backgrounds").spacing(vec2(gap, gap)).show(ui, |ui| {
+            for (i, (name, value)) in tiles.iter().enumerate() {
+                let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
+                let label = crate::i18n::tr(name);
+                let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
+                crate::ui::a11y(&resp, egui::WidgetType::Button, label);
+                let on = if i == 2 { own.is_some() } else { chosen.as_deref() == *value };
+                ui.painter().rect_filled(rect, 8.0, crate::style::overlay(if resp.hovered() { 0.12 } else { 0.06 }));
+                let painted = match value {
+                    Some(url) if i > 2 && url.ends_with(".mp4") => self.background_video(ui, rect, url, resp.hovered()),
+                    Some(url) if i > 2 => {
+                        crate::ui::paint_cover_moving(ui, rect, url, None, egui::Rounding::same(8.0), vec2(0.5, 0.5), 1.0);
+                        true
+                    }
+                    _ => false,
+                };
+                if !painted {
+                    let color = if resp.hovered() || on { t.header_primary } else { t.interactive_normal };
+                    ui.painter().with_clip_rect(rect).text(rect.center(), Align2::CENTER_CENTER, label, crate::style::medium(14.0), color);
+                }
+                if on {
+                    ui.painter().rect_stroke(rect.shrink(1.0), 8.0, egui::Stroke::new(2.0_f32, t.accent));
+                }
+                if resp.clicked() {
+                    match i {
+                        2 => browse = true,
+                        _ => pick = Some(value.map(String::from)),
+                    }
+                }
+                let tip = if i == 2 && !self.background_nitro() { crate::i18n::tr("Get your own custom video backgrounds and more with Nitro!") } else { label };
+                if painted || i == 2 {
+                    resp.on_hover_text(tip);
+                }
+                if i % 4 == 3 {
+                    ui.end_row();
+                }
+            }
+        });
+        if browse {
+            if !self.background_nitro() {
+                self.toast(crate::i18n::tr("Get your own custom video backgrounds and more with Nitro!").to_string(), false);
+            } else if let Some(path) = rfd::FileDialog::new().set_title(crate::i18n::tr("Video Background")).add_filter(crate::i18n::tr("Images"), &["png", "jpg", "jpeg", "webp"]).pick_file() {
+                pick = Some(Some(path.to_string_lossy().into_owned()));
+            }
+        }
+        if let Some(pick) = pick {
+            self.voice_ui.prefs.camera_background = pick;
+            self.voice_ui.changed();
+        }
+    }
+
+    /// An animated background's tile: it moves under the pointer, and keeps
+    /// its last frame otherwise. False until the first one.
+    fn background_video(&self, ui: &egui::Ui, rect: egui::Rect, url: &str, hovered: bool) -> bool {
+        let id = egui::Id::new(("camera_background", url));
+        let mut frame: Option<egui::TextureHandle> = ui.data(|d| d.get_temp(id));
+        if (hovered || frame.is_none()) && ui.is_rect_visible(rect) {
+            if let Some(next) = crate::loop_video::texture(ui.ctx(), url, [rect.width(), rect.height()]) {
+                ui.data_mut(|d| d.insert_temp(id, next.clone()));
+                frame = Some(next);
+            }
+        }
+        let Some(frame) = frame else { return false };
+        egui::Image::new(egui::load::SizedTexture::from_handle(&frame)).maintain_aspect_ratio(false).fit_to_exact_size(rect.size()).rounding(8.0).paint_at(ui, rect);
+        true
+    }
+
     /// Each frame: a test nobody is looking at lets go of the camera, and a camera that
     /// stopped by itself (unplugged, or used by another app) says why.
     pub fn camera_tick(&mut self) {
@@ -251,6 +440,7 @@ impl Velora {
             self.stop_camera_test();
             self.camera.test_error = Some(crate::i18n::tr(e).to_string());
         }
+        self.sync_camera_background();
         let looking = self.camera.confirm || (self.settings_open && self.settings_tab == crate::app::SettingsTab::VoiceVideo);
         if self.camera.testing() && !looking {
             self.stop_camera_test();
@@ -295,6 +485,8 @@ impl Velora {
                         ui.ctx().request_repaint_after(std::time::Duration::from_millis(100));
                     }
                 }
+                ui.add_space(16.0);
+                self.camera_background_ui(ui);
                 ui.add_space(20.0);
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     ui.spacing_mut().item_spacing.x = 16.0;

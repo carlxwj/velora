@@ -1,5 +1,30 @@
 # Changelog
 
+## Unreleased
+
+### New
+
+- **Camera backgrounds:** blur what is behind you, or pick one of Discord's backgrounds or your own picture (your own
+  needs Nitro). This uses a file that comes with Discord's official app, so it only works on PCs that have it. If the
+  file can't be read, the whole picture is blurred.
+- Shop banners, bundles and Nitro credits move. Nameplates and profile effects play when you point at them, and
+  nameplates also do so in direct messages, the member list and your own panel.
+- "Record Voice Message" in the + menu records without holding a button.
+- Settings: overlay options are grouped and can be set per game, and the server list in Activity Privacy can be
+  searched and sorted.
+- Quests link to their terms, and the Nitro page shows the starting price.
+
+### Changed
+
+- The "+" after a message's reactions is always shown.
+- A new thread opens beside its channel.
+- The menu of a direct message follows Discord's order, and Mark As Read is greyed out when there is nothing to read.
+- The notice about blocked accounts is gone from the Friends page: they are listed in the settings.
+
+### Fixed
+
+- Dark text on white buttons is no longer too bold.
+
 ## 1.2.1
 
 ### Changed

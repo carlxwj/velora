@@ -1098,6 +1098,12 @@ pub fn mp4_frames(bytes: &[u8], scale: &dyn Fn(&FrameRows) -> ColorImage, on_fra
     mp4_frames_ctl(MediaSrc::Bytes(bytes), scale, &mut || None, &mut |_| {}, on_frame)
 }
 
+/// [`mp4_frames`] of a video whose brightness is an opacity: 0 to 255, which
+/// the file says but Windows' decoder doesn't pass on.
+pub fn opacity_frames(bytes: &[u8], scale: &dyn Fn(&FrameRows) -> ColorImage, on_frame: &mut dyn FnMut(i64, ColorImage) -> bool) -> Result<(), String> {
+    mp4_frames_ctl(MediaSrc::Opacity(bytes), scale, &mut || None, &mut |_| {}, on_frame)
+}
+
 /// Where a video comes from: bytes already in memory (short GIF clips), or
 /// an address Media Foundation reads itself — an https URL (streamed, with
 /// range requests for seeking) or a file path. A player uses the latter so
@@ -1105,6 +1111,8 @@ pub fn mp4_frames(bytes: &[u8], scale: &dyn Fn(&FrameRows) -> ColorImage, on_fra
 #[derive(Clone, Copy)]
 pub enum MediaSrc<'a> {
     Bytes(&'a [u8]),
+    /// (See [`opacity_frames`].)
+    Opacity(&'a [u8]),
     Url(&'a str),
 }
 
@@ -1124,7 +1132,7 @@ unsafe fn audio_stream_to_play(reader: &windows::Win32::Media::MediaFoundation::
         return first;
     }
     let target = match src {
-        MediaSrc::Bytes(b) => enabled_audio_track(&mut |at, len| Some(b.get(at as usize..)?.iter().take(len).copied().collect())),
+        MediaSrc::Bytes(b) | MediaSrc::Opacity(b) => enabled_audio_track(&mut |at, len| Some(b.get(at as usize..)?.iter().take(len).copied().collect())),
         MediaSrc::Url(u) if u.starts_with("https://") || u.starts_with("http://") => enabled_audio_track_at(u),
         // A downloaded copy on disk.
         MediaSrc::Url(path) => std::fs::File::open(path).ok().and_then(|mut f| {
@@ -1241,12 +1249,12 @@ unsafe fn open_reader(src: MediaSrc, loan: &Option<Loan>, attrs: Option<&windows
     use windows::Win32::Media::MediaFoundation::*;
     let e = |e: windows::core::Error| e.message().to_string();
     match (src, loan) {
-        (MediaSrc::Bytes(_), Some(loan)) => {
+        (MediaSrc::Bytes(_) | MediaSrc::Opacity(_), Some(loan)) => {
             let bs = MFCreateMFByteStreamOnStream(&loan.stream()).map_err(e)?;
             MFCreateSourceReaderFromByteStream(&bs, attrs).map_err(e)
         }
         (MediaSrc::Url(url), _) => MFCreateSourceReaderFromURL(&windows::core::HSTRING::from(url), attrs).map_err(e),
-        (MediaSrc::Bytes(_), None) => Err("no stream for the video".into()),
+        (MediaSrc::Bytes(_) | MediaSrc::Opacity(_), None) => Err("no stream for the video".into()),
     }
 }
 
@@ -1277,7 +1285,7 @@ impl Loan {
     /// The loan must be dropped (not forgotten) before the bytes go.
     unsafe fn of(src: MediaSrc) -> Option<Loan> {
         match src {
-            MediaSrc::Bytes(b) => Some(Loan(Arc::new(std::sync::RwLock::new(Some(Lent(b.as_ptr(), b.len())))))),
+            MediaSrc::Bytes(b) | MediaSrc::Opacity(b) => Some(Loan(Arc::new(std::sync::RwLock::new(Some(Lent(b.as_ptr(), b.len())))))),
             MediaSrc::Url(_) => None,
         }
     }
@@ -1585,6 +1593,7 @@ fn read_frames(
             // first frame (it learns the real, padded size), so it's re-read
             // whenever the reader says so.
             type Layout = (usize, usize, i32, usize, usize, usize, usize, Option<YuvToRgb>);
+            let opacity = matches!(src, MediaSrc::Opacity(_));
             let format = |reader: &IMFSourceReader, nv12: bool| -> Result<Layout, String> {
                 let got = reader.GetCurrentMediaType(stream_ix).map_err(e)?;
                 let size = got.GetUINT64(&MF_MT_FRAME_SIZE).map_err(e)?;
@@ -1596,7 +1605,7 @@ fn read_frames(
                 let stride = got.GetUINT32(&MF_MT_DEFAULT_STRIDE).map(|s| s as i32).unwrap_or((w * if nv12 { 1 } else { 4 }) as i32);
                 let yuv = nv12.then(|| {
                     let matrix = got.GetUINT32(&MF_MT_YUV_MATRIX).unwrap_or(0);
-                    let full = got.GetUINT32(&MF_MT_VIDEO_NOMINAL_RANGE).is_ok_and(|r| r == MFNominalRange_0_255.0 as u32);
+                    let full = opacity || got.GetUINT32(&MF_MT_VIDEO_NOMINAL_RANGE).is_ok_and(|r| r == MFNominalRange_0_255.0 as u32);
                     YuvToRgb::new(matrix, full, [w, h])
                 });
                 // Decoders pad frames (e.g. to multiples of 16); the visible part
@@ -1624,7 +1633,7 @@ fn read_frames(
             // 640x640 clip) and takes longer.
             let nv12 = ask(&MFVideoFormat_NV12).is_ok();
             let mut layout = format(&reader, nv12)?;
-            if layout.7.as_ref().is_some_and(|m| !m.exact) || !nv12 {
+            if layout.7.as_ref().is_some_and(|m| !m.exact && !opacity) || !nv12 {
                 ask(&MFVideoFormat_RGB32).map_err(e)?;
                 layout = format(&reader, false)?;
             }
@@ -1632,7 +1641,7 @@ fn read_frames(
             // all the same: by the standard's numbers.)
             let nv12 = layout.7.is_some();
             let (mut w, mut h, mut stride, mut ax, mut ay, mut aw, mut ah, mut yuv) = layout;
-            if matches!(src, MediaSrc::Bytes(_)) {
+            if matches!(src, MediaSrc::Bytes(_) | MediaSrc::Opacity(_)) {
                 limit_decoder_threads(&reader, stream_ix, (w, h));
             }
             if let Ok(pv) = reader.GetPresentationAttribute(MF_SOURCE_READER_MEDIASOURCE.0 as u32, &MF_PD_DURATION) {
@@ -1969,7 +1978,7 @@ impl GstSource {
                 el.set_property("uri", gst_uri(url));
                 el
             }
-            MediaSrc::Bytes(_) => gst_element("decodebin")?,
+            MediaSrc::Bytes(_) | MediaSrc::Opacity(_) => gst_element("decodebin")?,
         };
         let queue = gst_element("queue")?;
         queue.set_property("max-size-buffers", buffers);
@@ -2008,7 +2017,7 @@ impl GstSource {
             }
         });
         let mut feed = None;
-        if let MediaSrc::Bytes(bytes) = src {
+        if let MediaSrc::Bytes(bytes) | MediaSrc::Opacity(bytes) = src {
             let appsrc = gst_element("appsrc")?;
             appsrc.set_property("block", false);
             pipeline.add(&appsrc).map_err(|_| fail())?;

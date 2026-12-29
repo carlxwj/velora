@@ -54,6 +54,11 @@ pub struct Hold {
     /// A dev-input hold (`voice-message <secs>`): let go at this time, wherever the
     /// pointer is.
     pub dev_release: Option<Instant>,
+    /// Started from the + menu: nothing is held down, it records until Send
+    /// (the button, or Enter) or Cancel (or Escape).
+    pub hands_free: bool,
+    /// Hands-free: Send was pressed.
+    pub send: bool,
     /// The strip's moving waveform.
     pub strip: crate::ui::voice_message::Strip,
 }
@@ -177,12 +182,23 @@ impl Velora {
         let wake = ctx.clone();
         match VoiceMessageRecorder::start(source(), move || wake.request_repaint()) {
             Ok(recorder) => {
-                self.voice_messages.hold = Some(Hold { channel: ch, recorder, gesture: Gesture::default(), button, had_focus: false, dev_release: None, strip: Default::default() });
+                self.voice_messages.hold = Some(Hold { channel: ch, recorder, gesture: Gesture::default(), button, had_focus: false, dev_release: None, hands_free: false, send: false, strip: Default::default() });
             }
             Err(e) => {
                 log::warn!("voice message: {e}");
                 self.toast(crate::i18n::tr("Failed to start recording"), true);
             }
+        }
+    }
+
+    /// "Record Voice Message" in the + menu: a recording nobody has to hold.
+    pub fn start_hands_free_voice_message(&mut self, ctx: &egui::Context, ch: Id) {
+        if self.voice_messages.hold.is_some() || self.voice_messages.finishing.is_some() {
+            return;
+        }
+        self.start_voice_message(ctx, ch, egui::Pos2::ZERO);
+        if let Some(hold) = &mut self.voice_messages.hold {
+            hold.hands_free = true;
         }
     }
 
@@ -209,15 +225,17 @@ impl Velora {
             return false;
         }
         hold.recorder.keep_alive();
-        let (escape, focused, down, pointer) = ui.input_mut(|i| {
+        let (escape, enter, focused, down, pointer) = ui.input_mut(|i| {
             let escape = i.consume_key(egui::Modifiers::NONE, egui::Key::Escape);
+            let enter = i.consume_key(egui::Modifiers::NONE, egui::Key::Enter);
             // Typing doesn't reach the draft while recording (Enter would send it).
             i.events.retain(|e| !matches!(e, egui::Event::Text(_) | egui::Event::Paste(_) | egui::Event::Key { .. } | egui::Event::Copy | egui::Event::Cut | egui::Event::Ime(_)));
-            (escape, i.focused, i.pointer.primary_down(), i.pointer.latest_pos())
+            (escape, enter, i.focused, i.pointer.primary_down(), i.pointer.latest_pos())
         });
         let dev_held = hold.dev_release.map(|at| Instant::now() < at);
-        let down = dev_held.unwrap_or(down);
-        if let (Some(p), None) = (pointer, dev_held) {
+        hold.send |= hold.hands_free && enter;
+        let down = if hold.hands_free { !hold.send } else { dev_held.unwrap_or(down) };
+        if let (Some(p), None, false) = (pointer, dev_held, hold.hands_free) {
             hold.gesture.pointer_at(p.distance(hold.button));
         }
         if escape {
@@ -225,7 +243,7 @@ impl Velora {
             return false;
         }
         hold.had_focus |= focused;
-        if hold.had_focus && !focused {
+        if hold.had_focus && !focused && !hold.hands_free {
             // The window lost the keyboard (another window came up, Alt+Tab): the release
             // won't come here, so the recording stops, as Discord's does.
             self.voice_messages.hold = None;
@@ -233,8 +251,9 @@ impl Velora {
             return false;
         }
         let full = status == VoiceMessageStatus::Full;
-        // At Discord's limit the recording stops and goes, unless you are cancelling it.
-        if !down || (full && !hold.gesture.cancelling) {
+        // At Discord's limit the recording stops and goes, unless you are cancelling it
+        // (hands-free, it waits for Send).
+        if !down || (full && !hold.gesture.cancelling && !hold.hands_free) {
             let hold = self.voice_messages.hold.take().expect("checked above");
             if hold.gesture.release() == Release::Send {
                 hold.recorder.finish();

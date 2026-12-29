@@ -182,7 +182,6 @@ enum FriendAction {
     Menu(Id, egui::Pos2, bool),
     Guild(Id),
     Tab(FriendsTab),
-    DismissNotice,
 }
 
 /// What a friend row says under the name.
@@ -415,7 +414,7 @@ impl Velora {
                 FriendsTab::All => r.kind == 1,
                 FriendsTab::Pending => r.kind == 3 || r.kind == 4,
                 FriendsTab::Suggestions => false,
-                FriendsTab::Blocked | FriendsTab::AddFriend => r.kind == 2,
+                FriendsTab::AddFriend => false,
             })
             .map(|r| Row { id: r.id, kind: r.kind, name: self.friend_name(r.id) })
             .chain(suggested.into_iter().flatten())
@@ -439,17 +438,10 @@ impl Velora {
             }
         }
 
-        let notice = self.blocked_notice && tab != FriendsTab::Blocked;
         CentralPanel::default()
             .frame(Frame::none().fill(t.page(t.bg_primary)).inner_margin(Margin { left: 14.0, right: 16.0, top: 13.0, bottom: 0.0 }))
             .show_inside(ui, |ui| {
                 ui.spacing_mut().item_spacing.y = 0.0;
-                if notice {
-                    if let Some(a) = blocked_notice_ui(ui, &t) {
-                        action = Some(a);
-                    }
-                    ui.add_space(20.0);
-                }
                 // Search field.
                 ui.horizontal(|ui| {
                     ui.add_space(10.0);
@@ -493,7 +485,7 @@ impl Velora {
                     FriendsTab::All => crate::i18n::trf("All friends — {n}", &[("n", &n)]),
                     FriendsTab::Pending => crate::i18n::trf("Received — {n}", &[("n", &n)]),
                     FriendsTab::Suggestions => crate::i18n::trf("Friend Suggestions — {count}", &[("count", &n)]),
-                    _ => crate::i18n::trf("Blocked — {n}", &[("n", &n)]),
+                    FriendsTab::AddFriend => String::new(),
                 };
                 let section = |ui: &mut Ui, text: String| {
                     let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 50.0), Sense::hover());
@@ -507,7 +499,6 @@ impl Velora {
                             FriendsTab::Online => crate::i18n::tr("No friends online right now."),
                             FriendsTab::Pending => crate::i18n::tr("There are no pending friend requests."),
                             FriendsTab::Suggestions => crate::i18n::tr("There are no pending friend suggestions. Click \u{201c}Add Friend\u{201d} to send friend requests."),
-                            FriendsTab::Blocked => crate::i18n::tr("You haven't blocked anyone."),
                             _ => crate::i18n::tr("Your friends will show up here."),
                         };
                         ui.label(RichText::new(msg).size(15.0).color(t.text_muted));
@@ -749,13 +740,6 @@ impl Velora {
             Some(FriendAction::Tab(tab)) => {
                 self.friends_tab = tab;
                 self.friend_menu = None;
-            }
-            Some(FriendAction::DismissNotice) => {
-                self.blocked_notice = false;
-                if let Some(dir) = &self.config_dir {
-                    let _ = std::fs::create_dir_all(dir);
-                    let _ = std::fs::write(dir.join("blocked-notice-dismissed"), b"1");
-                }
             }
             None => {}
         }
@@ -1451,40 +1435,6 @@ impl Velora {
             None => {}
         }
     }
-}
-
-/// "Looking for accounts you've blocked or ignored? Go to settings" (×).
-fn blocked_notice_ui(ui: &mut Ui, t: &Theme) -> Option<FriendAction> {
-    let mut action = None;
-    let w = ui.available_width() - 16.0 - 4.0;
-    ui.horizontal(|ui| {
-        ui.add_space(16.0);
-        let (rect, _) = ui.allocate_exact_size(vec2(w, 52.0), Sense::hover());
-        ui.painter().rect_filled(rect, 4.0, t.bg_secondary);
-        let c = pos2(rect.left() + 16.0 + 10.0, rect.center().y);
-        ui.painter().circle_filled(c, 9.0, t.interactive_normal);
-        ui.painter().text(c, Align2::CENTER_CENTER, "i", bold_font(13.0), t.bg_secondary);
-        let font = bold_font(14.0);
-        let g = ui.painter().layout_no_wrap(crate::i18n::tr("Go to settings").into(), font.clone(), t.text_link);
-        let text = super::elide_text_emoji(ui, crate::i18n::tr("Looking for accounts you’ve blocked or ignored? ").trim_end(), &font, rect.width() - 48.0 - g.size().x - 44.0);
-        let r = ui.painter().text(pos2(rect.left() + 48.0, rect.center().y), Align2::LEFT_CENTER, text, font, t.header_primary);
-        let link = Rect::from_min_size(pos2(r.right() + 4.0, rect.center().y - g.size().y / 2.0), g.size());
-        let lr = ui.interact(link, egui::Id::new("blocked_notice_link"), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
-        if lr.hovered() {
-            ui.painter().hline(link.x_range(), link.bottom(), Stroke::new(1.0_f32, t.text_link));
-        }
-        ui.painter().galley(link.min, g, t.text_link);
-        if lr.clicked() {
-            action = Some(FriendAction::Tab(FriendsTab::Blocked));
-        }
-        let x = Rect::from_center_size(pos2(rect.right() - 26.0, rect.center().y), vec2(24.0, 24.0));
-        let xr = ui.interact(x, egui::Id::new("blocked_notice_close"), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
-        ui.painter().text(x.center(), Align2::CENTER_CENTER, icon::CLOSE, icon_font(13.0), if xr.hovered() { t.header_primary } else { t.interactive_normal });
-        if xr.on_hover_text(crate::i18n::tr("Dismiss")).clicked() {
-            action = Some(FriendAction::DismissNotice);
-        }
-    });
-    action
 }
 
 /// What Discord's "Accept friend request?" says (its en-GB strings).

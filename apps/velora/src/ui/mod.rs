@@ -2274,7 +2274,10 @@ pub fn paint_cover_at(ui: &Ui, rect: Rect, uri: &str, rounding: egui::Rounding, 
 
 /// [`paint_cover_at`], magnified `zoom` times about its centre, within `rect`.
 pub fn paint_cover_zoomed(ui: &Ui, rect: Rect, uri: &str, rounding: egui::Rounding, keep: egui::Vec2, zoom: f32) {
-    let img = egui::Image::new(uri);
+    paint_cover_image(ui, rect, egui::Image::new(uri), rounding, keep, zoom);
+}
+
+fn paint_cover_image(ui: &Ui, rect: Rect, img: egui::Image, rounding: egui::Rounding, keep: egui::Vec2, zoom: f32) {
     if let Ok(egui::load::TexturePoll::Ready { texture }) = img.load_for_size(ui.ctx(), rect.size()) {
         let (tw, th) = (texture.size.x.max(1.0), texture.size.y.max(1.0));
         let scale = (rect.width() / tw).max(rect.height() / th);
@@ -2282,6 +2285,24 @@ pub fn paint_cover_zoomed(ui: &Ui, rect: Rect, uri: &str, rounding: egui::Roundi
         let uv = Rect::from_min_size(pos2((1.0 - vw) * keep.x, (1.0 - vh) * keep.y), vec2(vw, vh));
         let uv = Rect::from_center_size(uv.center(), uv.size() / zoom);
         img.uv(uv).rounding(rounding).paint_at(ui, rect);
+    }
+}
+
+/// The frame of the looping video `url` to draw over `size` points, while
+/// pictures move and once it is decoded (the still shows until then).
+pub fn loop_frame(ui: &Ui, url: Option<&str>, size: egui::Vec2) -> Option<egui::load::SizedTexture> {
+    let url = url.filter(|_| animating())?;
+    let px = size * ui.ctx().pixels_per_point();
+    crate::loop_video::texture(ui.ctx(), url, [px.x, px.y]).map(|t| egui::load::SizedTexture::from_handle(&t))
+}
+
+/// [`paint_cover_zoomed`] with the looping video `moving` in place of the
+/// still picture `url`, when it has one.
+#[allow(clippy::too_many_arguments)]
+pub fn paint_cover_moving(ui: &Ui, rect: Rect, url: &str, moving: Option<&str>, rounding: egui::Rounding, keep: egui::Vec2, zoom: f32) {
+    match loop_frame(ui, moving, rect.size()) {
+        Some(frame) => paint_cover_image(ui, rect, egui::Image::new(frame), rounding, keep, zoom),
+        None => paint_cover_zoomed(ui, rect, &fitted(ui, url, rect.size()), rounding, keep, zoom),
     }
 }
 
@@ -2611,6 +2632,11 @@ fn strip_mesh(
     mesh
 }
 
+/// The video of the nameplate whose still picture is `still`.
+pub fn plate_video(still: &str) -> String {
+    still.replace("static.png", "asset.webm")
+}
+
 /// A user's nameplate (shop cosmetic) behind `rect`, the way Discord draws
 /// it: a horizontal tint in the nameplate's palette colour, and the picture
 /// fitted to the row's height on the right at the placement's opacity. In
@@ -2676,7 +2702,14 @@ pub fn nameplate_shapes(ui: &Ui, rect: Rect, rounding: f32, user: &discord::mode
         Plate::Channel if hovered => 0.4,
         _ => 0.6,
     };
-    if let Ok(egui::load::TexturePoll::Ready { texture }) = egui::Image::new(url).load_for_size(ui.ctx(), rect.size()) {
+    // It moves under the pointer. (Plates are 448x84.)
+    let moving = hovered.then(|| plate_video(&url));
+    let moving = loop_frame(ui, moving.as_deref(), vec2(rect.height() * 448.0 / 84.0, rect.height()));
+    let still = || match egui::Image::new(url).load_for_size(ui.ctx(), rect.size()) {
+        Ok(egui::load::TexturePoll::Ready { texture }) => Some(texture),
+        _ => None,
+    };
+    if let Some(texture) = moving.or_else(still) {
         let aspect = texture.size.x.max(1.0) / texture.size.y.max(1.0);
         let img = Rect::from_min_max(pos2(rect.right() - rect.height() * aspect, rect.top()), rect.max);
         let shown = rect.intersect(img);
@@ -3325,6 +3358,13 @@ pub fn locked_icon(glyph: &str) -> &str {
 /// Icon-font characters: Segoe's Private Use Area and Velora's U+F1001….
 pub fn is_icon_char(c: char) -> bool {
     ('\u{E000}'..='\u{F8FF}').contains(&c) || ('\u{F0000}'..='\u{FFFFD}').contains(&c)
+}
+
+/// The paper plane of a Send button.
+pub fn paint_send(painter: &egui::Painter, c: egui::Pos2, ink: Color32) {
+    let plane = [c + vec2(-7.0, -7.0), c + vec2(8.0, 0.0), c + vec2(-7.0, 7.0), c + vec2(-4.0, 0.0)];
+    painter.add(egui::Shape::convex_polygon(vec![plane[0], plane[1], plane[3]], ink, egui::Stroke::NONE));
+    painter.add(egui::Shape::convex_polygon(vec![plane[3], plane[1], plane[2]], ink, egui::Stroke::NONE));
 }
 
 /// One of the icon font's glyphs filling `rect` (Discord's icons are drawn
