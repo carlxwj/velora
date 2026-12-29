@@ -14,7 +14,7 @@ body:
     attributes:
       label: Velora version
       description: Shown in Settings → About.
-      placeholder: "1.2.1"
+      placeholder: "1.3.0"
     validations:
       required: true
 

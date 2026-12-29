@@ -3101,8 +3101,12 @@ impl Velora {
     // ---- account menu (your own card + status) ------------------------------
 
     pub fn account_menu_ui(&mut self, ctx: &egui::Context) {
-        let Some(menu) = &self.account_menu else { return };
+        if self.account_menu.is_none() {
+            return;
+        }
         let Some(me) = self.store.me.clone() else { return };
+        let effect = self.want_profile_effect(me.id, None);
+        let Some(menu) = &self.account_menu else { return };
         let t = self.theme.clone();
         let (anchor, opened, mut status_open, mut switch_open) = (menu.pos, menu.opened_frame, menu.status_open, menu.switch_open);
         let bg = self.popout_background(me.id, None);
@@ -3285,6 +3289,10 @@ impl Velora {
                 });
                 let rect = frame.response.rect;
                 ui.painter().set(bg_slot, with_popout_shadow(self.popout_shapes(rect, me.id, None), rect));
+                if let Some(sku) = effect {
+                    let hovered = ui.rect_contains_pointer(rect);
+                    self.paint_profile_effect(ui, rect.shrink(inset), sku, opened, CardKind::Account as u8, hovered);
+                }
             });
 
         // Flyouts to the right of their row, like Discord's.
@@ -4032,7 +4040,8 @@ impl Velora {
         ui.painter().set(slot, fill);
         if let Some(sku) = effect {
             let hovered = ui.rect_contains_pointer(rect);
-            self.paint_profile_effect(ui, rect, sku, 0, EDITOR_EFFECT_SLOT, hovered);
+            // (It starts over each time the editor opens.)
+            self.paint_profile_effect(ui, rect, sku, self.profile_editor.opening(), EDITOR_EFFECT_SLOT, hovered);
         }
         let around = self.profile_frame_shapes(ui.ctx(), rect, frame, 0.0);
         ui.painter().set(behind, egui::Shape::Vec(around.back));

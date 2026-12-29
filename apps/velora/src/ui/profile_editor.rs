@@ -207,6 +207,11 @@ pub struct ProfileEditor {
 }
 
 impl ProfileEditor {
+    /// Tells one showing of the editor from the next.
+    pub(super) fn opening(&self) -> u64 {
+        self.prompt as u64
+    }
+
     pub fn popup_open(&self) -> bool {
         self.picker.is_some() || self.dialog.is_some()
     }

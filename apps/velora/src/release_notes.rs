@@ -11,10 +11,8 @@
 /// The headings of Discord's change logs, each in its colour.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
-    #[allow(dead_code)] // (Not every release has one.)
     New,
     Improved,
-    #[allow(dead_code)] // (Not every release has one.)
     Fixed,
 }
 
@@ -33,22 +31,27 @@ pub struct ReleaseNotes {
 }
 
 pub const NOTES: ReleaseNotes = ReleaseNotes {
-    version: "1.2.1",
-    date: (2026, 12, 27),
+    version: "1.3.0",
+    date: (2026, 12, 29),
     sections: &[
+        Section {
+            kind: Kind::New,
+            changes: &[
+                ("Camera backgrounds are here.", "Blur what is behind you, or show a picture instead, on PCs that also have Discord's official app."),
+                ("The shop moves.", "Banners play, and so do nameplates and profile effects when you point at them."),
+                ("Voice messages without holding a button.", "Pick Record Voice Message in the + menu, then send or cancel."),
+            ],
+        },
         Section {
             kind: Kind::Improved,
             changes: &[
-                ("High Performance Mode is lighter.", "GIFs keep playing, and a busy channel uses 3% of a processor core instead of 57%."),
+                ("Overlay settings are easier to find.", "They are grouped, and each game can have its own choice."),
             ],
         },
         Section {
             kind: Kind::Fixed,
             changes: &[
-                ("Server profiles show.", "The picture, banner, decoration and nameplate someone set for one server appear there."),
-                ("Profile effects play in full.", "Their opening animation runs every time you open a profile."),
-                ("Discover fits narrow windows.", "The tabs no longer run under the search box."),
-                ("The idle moon is back.", "Do Not Disturb, offline and mobile have their shapes back too."),
+                ("White buttons are easier to read.", "Their dark text is no longer too bold."),
             ],
         },
     ],

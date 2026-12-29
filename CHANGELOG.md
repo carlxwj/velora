@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.3.0
 
 ### New
 
@@ -24,6 +24,8 @@
 ### Fixed
 
 - Dark text on white buttons is no longer too bold.
+- Your profile effect plays on the card above the account menu, and starts over each time you open the profile
+  editor.
 
 ## 1.2.1
 

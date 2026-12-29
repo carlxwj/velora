@@ -112,7 +112,7 @@ fn profile(user_id: u64, guild: Option<u64>) -> Value {
     let roles = guild.map(|g| member_roles(user_id, g)).unwrap_or_default();
     json!({
         "user": user(user_id),
-        "user_profile": { "bio": bio, "pronouns": pronouns, "accent_color": accent },
+        "user_profile": { "bio": bio, "pronouns": pronouns, "accent_color": accent, "profile_effect": if user_id == ME { json!({ "id": "923", "sku_id": "923" }) } else { Value::Null } },
         "guild_member": guild.map(|_| json!({ "roles": roles, "joined_at": iso(crate::app::now_ms() - 400 * 86_400_000) })),
         "badges": [],
         "widgets": if user_id == ME { json!([{ "id": "1", "data": { "type": "played_games", "games": [{ "game_id": "1402418491272986635", "comment": null, "tags": [] }] } }]) } else { json!([]) },
@@ -1841,6 +1841,7 @@ pub async fn run(mut rx: UnboundedReceiver<Command>, em: Emitter) {
             }
             // Your own profile, as its editor's tabs ask for it.
             Command::Api { tag, path, .. } if path == format!("/users/{ME}/profile") => em.emit(Event::Api { tag, result: Ok(profile(ME, None)) }),
+            Command::Api { tag, path, .. } if path.starts_with("/collectibles-products/923") => em.emit(Event::Api { tag, result: Ok(crab_mist()) }),
             Command::Api { tag, path, .. } if path.starts_with("/shop/search") => {
                 let skus = if path.contains("&search=") { json!([]) } else { json!(["902", "910", "921"]) };
                 em.emit(Event::Api { tag, result: Ok(json!({ "skus": skus, "pagination": { "total": 60 } })) });
@@ -2247,6 +2248,11 @@ const DEMO_NOTES: &str = "# Parser notes
 
 Next: `match` arms and *nicer* messages.
 ";
+/// The shop's profile effect, worn by you.
+fn crab_mist() -> Value {
+    json!({ "sku_id": "923", "name": "Crab Mist", "type": 1, "items": [{ "type": 1, "sku_id": "923", "effects": [{ "src": "https://cdn.discordapp.com/media/v1/collectibles-shop/e4009fa906466b9770efd1064ecb371e618195e1f7814ac128ead84e9217a4d2", "loop": false, "duration": 4980, "start": 0, "loopDelay": 0, "zIndex": 110 }], "thumbnailPreviewSrc": "https://cdn.discordapp.com/media/v1/collectibles-shop/daaaa04e628302872b7b6d8a8f8d3390a4ea9ea377856913c7c699a3520169d8" }], "prices": json!({ "0": { "country_prices": { "country_code": "FR", "prices": [{ "amount": 699, "currency": "eur", "exponent": 2 }] } } }) })
+}
+
 /// A small Shop: a product in one colour, one in three, one for Orbs, one of
 /// each other kind, and the blocks of a tab.
 fn shop(part: discord::commerce::ShopPart) -> Value {
@@ -2261,7 +2267,7 @@ fn shop(part: discord::commerce::ShopPart) -> Value {
         json!({ "sku_id": "903", "name": "Clippy's Paper Hat", "type": 0, "items": item("903"), "prices": price(4100, "discord_orb", 0) }),
         json!({ "sku_id": "921", "name": "Crab Plate", "type": 2, "items": [{ "type": 2, "sku_id": "921", "asset": "nameplates/doctor_doom/1579645777821704276/" }], "prices": price(499, "eur", 2) }),
         json!({ "sku_id": "1574570037417611376", "name": "Crab Frame", "type": 3, "items": [{ "type": 3, "sku_id": "1574570037417611376", "inner_width": 1200, "overflow_top": 298, "overflow_bottom": 211, "overflow_horizontal": 56, "layers": [{"id": "1574571369033633972", "type": "staple", "order": "front", "anchor": "top", "responsive": false}, {"id": "1574571372540207164", "type": "staple", "order": "front", "anchor": "bottom", "responsive": false}, {"id": "1574571378760359998", "type": "staple", "order": "back", "anchor": "top", "responsive": false}, {"id": "1574571383050997832", "type": "staple", "order": "back", "anchor": "bottom", "responsive": false}] }], "prices": price(1099, "eur", 2) }),
-        json!({ "sku_id": "923", "name": "Crab Mist", "type": 1, "items": [{ "type": 1, "sku_id": "923", "effects": [{ "src": "https://cdn.discordapp.com/media/v1/collectibles-shop/e4009fa906466b9770efd1064ecb371e618195e1f7814ac128ead84e9217a4d2", "loop": false, "duration": 4980, "start": 0, "loopDelay": 0, "zIndex": 110 }], "thumbnailPreviewSrc": "https://cdn.discordapp.com/media/v1/collectibles-shop/daaaa04e628302872b7b6d8a8f8d3390a4ea9ea377856913c7c699a3520169d8" }], "prices": price(699, "eur", 2) }),
+        crab_mist(),
         json!({ "sku_id": "924", "name": "Nitro Credit: 3 Days", "type": 3000, "items": [], "prices": price(280, "discord_orb", 0) }),
     ];
     if part == ShopPart::Orbs {
