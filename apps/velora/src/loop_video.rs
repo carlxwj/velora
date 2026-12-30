@@ -337,14 +337,20 @@ mod tests {
         let file = include_bytes!("../testdata/see-through.webm");
         let alpha = alpha_webm(file).expect("it has transparency");
         let mut n = 0;
-        frames(file, Some(&alpha), [64, 64], &mut |_, img| {
+        let played = frames(file, Some(&alpha), [64, 64], &mut |_, img| {
             let (left, right) = (img[(12, 32)], img[(52, 32)]);
             assert!(left.a() > 250 && left.r() > 240, "{left:?}");
             assert!((58..=70).contains(&right.a()) && right.r().abs_diff(right.a()) < 8, "{right:?}");
             n += 1;
             true
-        })
-        .unwrap();
+        });
+        // Windows Server (GitHub's machines) comes without the VP9 decoder.
+        let no_decoder = windows::core::Error::from(windows::Win32::Media::MediaFoundation::MF_E_TOPO_CODEC_NOT_FOUND).message();
+        if played.as_ref().is_err_and(|e| *e == no_decoder) {
+            eprintln!("skipped: no VP9 decoder on this Windows");
+            return;
+        }
+        played.unwrap();
         assert_eq!(n, 6);
     }
 }
